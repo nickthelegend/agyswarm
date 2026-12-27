@@ -64,6 +64,42 @@ try {
     await visit(width, emptyState(), async ({ page, button, capture, engine }) => {
       await button('Choose folder').waitFor()
       await capture('setup')
+      const checks = [
+        { id: 'git', name: 'Git', ok: true, detail: '2.50.1' },
+        { id: 'agy', name: 'Antigravity CLI', ok: true, detail: '1.6.4' },
+        { id: 'docker', name: 'Docker', ok: false, detail: 'Unavailable', hint: 'Start Docker Desktop' },
+      ]
+      await page.route('**/api/doctor', (route) => route.fulfill({ json: { checks, demo: false } }))
+      await button('System check').click()
+      await page
+        .getByText(/Start Docker Desktop/)
+        .first()
+        .waitFor()
+      await capture('health')
+      checks[1] = { id: 'agy', name: 'Antigravity CLI', ok: false, detail: 'Unavailable' }
+      await button('Check again').click()
+      const installer = button('Install for AgySwarm only')
+      await installer.waitFor()
+      if (await installer.isEnabled()) {
+        let requests = 0
+        await page.route('**/api/install-cli', (route) => {
+          requests++
+          assert.equal(route.request().postDataJSON().confirmed, true)
+          return route.fulfill({ json: { installed: true, restart: true } })
+        })
+        await installer.click()
+        await button('Cancel').click()
+        assert.equal(requests, 0)
+        await installer.click()
+        await button('Download and install').click()
+        await page.getByText(/Installed. Close AgySwarm/).waitFor()
+        assert.equal(requests, 1)
+      }
+      checks[1] = { id: 'agy', name: 'Antigravity CLI', ok: true, detail: '1.6.4' }
+      checks[2] = { id: 'docker', name: 'Docker', ok: true, detail: 'linux 29.5.2' }
+      await button('Check again').click()
+      await page.getByText(/linux 29.5.2/).waitFor()
+      await page.keyboard.press('Escape')
       if (width === 390) return
       await page.getByLabel('Or enter its full path').fill(repo)
       await page.route(
@@ -132,6 +168,19 @@ try {
       await button('Pause queue').click()
       await button('Resume queue').waitFor()
       assert.ok(engine.state.paused)
+      const agent = engine.state.profiles[0].id
+      for (const prompt of ['Queued first', 'Queued second'])
+        await engine.action('launch', { project: engine.state.projects[0].id, workers: [{ agent }], prompt })
+      await page.getByText('Queued second', { exact: true }).first().click()
+      await button('Edit task').click()
+      await page.getByLabel('Instructions', { exact: true }).fill('Updated priority')
+      await capture('queue-editor')
+      await button('Save').click()
+      await button('Run next').click()
+      await page.waitForFunction(() =>
+        document.querySelector('.card.queued')?.textContent?.includes('Updated priority'),
+      )
+      assert.equal(engine.state.tasks.find((t) => t.status === 'queued').title, 'Updated priority')
     })
     await visit(width, sampleState(), async ({ page, button, capture, engine }) => {
       await page.getByText('Update sidebar navigation states', { exact: true }).first().waitFor()
@@ -139,6 +188,11 @@ try {
       await button('Echo details').click()
       await page.getByText(/46% remaining/).waitFor()
       await capture('account')
+      await button('Pause Echo').click()
+      await button('Resume Echo').waitFor()
+      assert.equal(engine.state.profiles.find((p) => p.name === 'Echo').paused, true)
+      await button('Resume Echo').click()
+      await button('Pause Echo').waitFor()
       await button('Close details').click()
       await button(/^New task/)
         .first()
@@ -152,10 +206,34 @@ try {
       await button('Thread').click()
       await page.getByText('What should we prioritize before the next release?').waitFor()
       await capture('thread')
+      await button('Find in chat').click()
+      await page.locator('#chat-find-input').fill('LATENCY')
+      await page
+        .getByText(/Search latency/)
+        .first()
+        .waitFor()
+      assert.equal(await page.getByText(/What should we prioritize/).count(), 0)
+      await capture('find')
+      await button('Close find').click()
+      await button('Chat actions').click()
+      const downloading = page.waitForEvent('download')
+      await button('Export Markdown').click()
+      const file = await downloading
+      assert.match(file.suggestedFilename(), /\.md$/)
+      const markdown = readFileSync(await file.path(), 'utf8')
+      assert.match(markdown, /What should we prioritize/)
+      assert.match(markdown, /Search latency/)
+      assert.ok(!markdown.includes(engine.state.projects[0].root))
+      await file.delete()
       await button('New chat').click()
       await page.getByLabel('Chat name').fill('Release checks')
       await button('Create').click()
       await page.getByText('Release checks', { exact: true }).first().waitFor()
+      await button('Chat actions').click()
+      await button('Rename chat').click()
+      await page.getByLabel('Chat name').fill('Release prep')
+      await button('Save').click()
+      await page.getByText('Release prep', { exact: true }).first().waitFor()
       await button('Tools').click()
       await page.getByText('README.md', { exact: true }).click()
       await page.getByRole('tab', { name: 'Skills' }).click()
@@ -204,6 +282,42 @@ try {
       }
     })
   }
+  const longChat = sampleState()
+  longChat.threads = [{ id: 'other', project: 'demo', title: 'Other chat' }]
+  longChat.messages.push({
+    id: 'excluded',
+    project: 'demo',
+    sender: 'user',
+    time: Date.now(),
+    thread: 'other',
+    text: 'Different conversation only',
+  })
+  for (let i = 0; i < 105; i++)
+    longChat.messages.push({
+      id: 'turn' + i,
+      project: 'demo',
+      sender: 'user',
+      time: Date.now() + i,
+      text: 'Message ' + i,
+    })
+  await visit(320, longChat, async ({ page, button, capture }) => {
+    await button('Thread').click()
+    await page.getByText('Message 104', { exact: true }).waitFor()
+    await button('Find in chat').click()
+    await page.locator('#chat-find-input').fill('prioritize')
+    await page.getByText('What should we prioritize before the next release?').waitFor()
+    await capture('archive-search')
+    await button('Close find').click()
+    await button('Chat actions').click()
+    const downloading = page.waitForEvent('download')
+    await button('Export Markdown').click()
+    const file = await downloading
+    const markdown = readFileSync(await file.path(), 'utf8')
+    assert.match(markdown, /What should we prioritize/)
+    assert.match(markdown, /Message 104/)
+    assert.doesNotMatch(markdown, /Different conversation only/)
+    await file.delete()
+  })
   assert.deepEqual(errors, [])
   console.log('Desktop and mobile checks passed.')
 } finally {

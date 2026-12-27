@@ -1,6 +1,6 @@
 {
   "name": "agyswarm",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A local development board for parallel Google Antigravity CLI sessions",
   "type": "module",
   "license": "MIT",
@@ -28,7 +28,10 @@
     "test": "npm run build && node --test \"dist/test/*.test.js\"",
     "prepack": "npm run build",
     "portable": "npm run build && node scripts/portable.mjs",
-    "ui-test": "node scripts/ui-test.mjs"
+    "ui-test": "node scripts/ui-test.mjs",
+    "verify:cli": "node scripts/cli-tools.mjs",
+    "verify:workers": "node scripts/offline-worker.mjs",
+    "verify:portable": "node scripts/verify-portable.mjs"
   },
   "devDependencies": {
     "@fontsource-variable/geist": "^6.0.1",

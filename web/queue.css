@@ -1,0 +1,61 @@
+/* Holding and reshaping work before it starts.
+   Loaded ahead of style.css, so overrides here need the extra class. */
+.session-hold {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  vertical-align: top;
+}
+
+.queue-worker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.queue-worker > div {
+  min-width: 0;
+}
+.queue-worker b {
+  font-weight: 550;
+}
+.queue-worker small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.queue-actions {
+  display: flex;
+  gap: 8px;
+}
+.queue-actions > .button {
+  flex: 1;
+}
+/* Remove belongs to the same group as the row above it. */
+.inspector-body > .queue-actions + .button {
+  margin-top: -12px;
+}
+
+.queue-edit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+/* The inspector is narrow: give effort enough room to stay readable. */
+.queue-edit .worker > :nth-last-child(2) {
+  flex: 1.2;
+}
+.queue-edit textarea.input {
+  height: auto;
+  min-height: 120px;
+  max-height: 40dvh;
+  padding: 10px 12px;
+  resize: vertical;
+}
+.queue-edit > .actions {
+  justify-content: flex-end;
+  margin-top: 4px;
+}

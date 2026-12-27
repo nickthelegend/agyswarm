@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { ArrowRight, Check } from 'lucide-react'
 import type { Project, State } from '../src/model.js'
 import { AccountForm, Connect, ProjectForm } from './forms.js'
+import { SystemCheck } from './health.js'
 import { isReady } from './lib.js'
 import { Mark } from './ui.js'
 
@@ -83,6 +84,7 @@ export function Setup(props: { state: State; onProject: (project: Project) => vo
             )}
           </Step>
         </ol>
+        <SystemCheck className="text-button" profiles={state.profiles} demo={state.demo} />
       </div>
     </main>
   )

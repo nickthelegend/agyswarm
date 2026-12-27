@@ -83,22 +83,84 @@ export async function installCli(root: string) {
   }
 }
 
+export type CheckId = 'git' | 'agy' | 'docker'
+type Check = { id: CheckId; name: string; ok: boolean; detail: string; hint?: string }
+type Probe = (bin: string, args: string[]) => Promise<string>
+const runProbe: Probe = async (bin, args) => {
+  const { stdout, stderr } = await exec(bin, args, { windowsHide: true, timeout: 9000, maxBuffer: 65536 })
+  return (stdout || stderr).trim()
+}
+export async function healthCheck(demo = false, probe: Probe = runProbe, resolveAgy = agyBin) {
+  const checks: Check[] = [
+    {
+      id: 'git',
+      name: 'Git',
+      ok: false,
+      detail: 'Unavailable',
+      hint: 'Install Git 2.38 or later, then restart AgySwarm.',
+    },
+    {
+      id: 'agy',
+      name: 'Antigravity CLI',
+      ok: false,
+      detail: 'Unavailable',
+      hint: 'Install the CLI for a native worker or choose a separate Docker worker.',
+    },
+    {
+      id: 'docker',
+      name: 'Docker',
+      ok: false,
+      detail: 'Unavailable',
+      hint: 'Start Docker Desktop with Linux containers or select a running local Docker context.',
+    },
+  ]
+  await Promise.all(
+    checks.map(async (item) => {
+      if (demo) {
+        item.ok = true
+        item.detail = 'Simulated'
+        delete item.hint
+        return
+      }
+      try {
+        if (item.id === 'docker') {
+          const output = await probe('docker', ['info', '--format', '{{.OSType}} {{.ServerVersion}}'])
+          const match = /^(linux|windows) (\d+\.\d+(?:\.\d+)?)/im.exec(output)
+          if (!match) return
+          item.detail = match[1] + ' ' + match[2]
+          item.ok = match[1].toLowerCase() === 'linux'
+        } else {
+          const native = item.id === 'agy'
+          const bin = native ? resolveAgy() : 'git'
+          const result = await probe(bin, ['--version'])
+          const version = result.match(/\b(\d+)\.(\d+)(?:\.(\d+))?\b/)
+          if (!version) return
+          item.detail = version[0]
+          if (native) {
+            const help = await probe(bin, ['--help'])
+            item.ok =
+              help.includes('--input-format') &&
+              help.includes('stream-json') &&
+              help.includes('--output-format')
+            if (!item.ok) item.hint = 'Update Antigravity CLI to use streaming chat.'
+            else if (!/^\s*login\s/m.test(help)) {
+              item.detail += ' · Terminal sign-in only'
+              item.hint = 'Update Antigravity CLI to copy Google links.'
+              return
+            }
+          } else item.ok = Number(version[1]) > 2 || (Number(version[1]) === 2 && Number(version[2]) >= 38)
+        }
+        if (item.ok) delete item.hint
+      } catch {
+        /* Return instructions, never raw command output or environment details. */
+      }
+    }),
+  )
+  return { checks, demo }
+}
+
 export async function doctor() {
   console.log('AgySwarm · Node ' + process.version + ' · ' + process.platform + ' ' + process.arch)
-  async function check(title: string, bin: () => string, args: string[], hint: string) {
-    try {
-      const { stdout, stderr } = await exec(bin(), args, { windowsHide: true, timeout: 9000 })
-      console.log(title + ' · ' + (stdout || stderr).trim().split('\n')[0])
-    } catch {
-      console.log(title + ' · ' + hint)
-    }
-  }
-  await check('Git', () => 'git', ['--version'], 'Install Git 2.38 or later.')
-  await check('Antigravity', agyBin, ['--version'], 'Run agyswarm install-cli or install agy.')
-  await check(
-    'Docker',
-    () => 'docker',
-    ['info', '--format', '{{.ServerVersion}}'],
-    'Start Docker Desktop with Linux containers for separate workers.',
-  )
+  for (const item of (await healthCheck()).checks)
+    console.log(item.name + ' · ' + item.detail + (item.hint ? ' · ' + item.hint : ''))
 }

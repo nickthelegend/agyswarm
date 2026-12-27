@@ -17,6 +17,7 @@ import type { Profile, Project, State } from '../src/model.js'
 import { call, notify, sync, useAction, useSwarm } from './api.js'
 import { Board } from './board.js'
 import { AccountForm, ProjectForm } from './forms.js'
+import { SystemCheck } from './health.js'
 import { Inspector } from './inspector.js'
 import { Launch } from './launch.js'
 import type { Focus } from './lib.js'
@@ -236,6 +237,7 @@ function Workspace({ state, offline }: { state: State; offline: boolean }) {
             />
           ))}
         </ul>
+        <SystemCheck className="health-row" profiles={state.profiles} demo={state.demo} />
         <footer>
           <span className={'link' + (offline ? ' lost' : '')}>
             <i aria-hidden="true" />

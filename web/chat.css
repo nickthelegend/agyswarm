@@ -26,10 +26,53 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.chat-trigger.chat-new {
+/* Only the chat's name gives way when the bar is tight. */
+.chat-bar .chat-pop:not(:first-child),
+.chat-bar > .chat-trigger {
+  flex: none;
+}
+.chat-trigger.chat-icon {
   justify-content: center;
   width: 36px;
   padding: 0;
+}
+.chat-find {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 48px;
+  flex: none;
+  padding: 0 12px 0 23px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+.chat-find:has(> input:focus) {
+  border-color: var(--thread);
+}
+.chat-find > input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--foreground);
+  font-size: 15px;
+  appearance: none;
+}
+.chat-find > input::-webkit-search-cancel-button {
+  display: none;
+}
+.chat-find-count {
+  flex: none;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.chat-no-match {
+  margin: auto;
+  color: var(--muted);
+  font-size: 16px;
 }
 .chat-create {
   display: grid;
@@ -445,8 +488,15 @@
   .chat-trigger {
     min-width: 44px;
   }
-  .chat-trigger.chat-new {
+  .chat-trigger.chat-icon {
     width: 44px;
+  }
+  .chat-find {
+    height: 52px;
+    padding: 0 8px 0 17px;
+  }
+  .chat-find > input {
+    font-size: 16px;
   }
   .chat-create .button {
     height: 46px;
@@ -462,6 +512,9 @@
   }
 }
 @media (max-width: 560px) {
+  .chat-bar {
+    gap: 0;
+  }
   .chat .entry {
     gap: 10px;
   }

@@ -10,10 +10,12 @@ import {
   Code,
   Copy,
   Cpu,
+  Ellipsis,
   FileDiff,
   GitMerge,
   Paperclip,
   RotateCcw,
+  Search,
   ShieldAlert,
   Square,
   SquarePen,
@@ -22,6 +24,7 @@ import {
 } from 'lucide-react'
 import type { Profile, Project, State, Task, Turn, Worker } from '../src/model.js'
 import { call, notify, useAction } from './api.js'
+import { ChatActions, FIND_INPUT, FindBar, nameOf, searchable } from './chat-actions.js'
 import { Extensions } from './extensions.js'
 import type { WorkerOptions } from './launch.js'
 import { WorkerRows, workersFor } from './launch.js'
@@ -51,8 +54,6 @@ const modes: { id: Access; label: string; icon: typeof Code; note: string }[] = 
 type Chat = { id: string; title: string }
 const chatOf = (item: { thread?: string }) => item.thread ?? MAIN
 const isActive = (task: Task) => task.status === 'queued' || task.status === 'running'
-const nameOf = (profiles: Profile[], id: string) =>
-  profiles.find((profile) => profile.id === id)?.name ?? 'Removed account'
 
 /** Main always exists, even before the server has stored it. Newest chats follow. */
 function chatsOf(state: State, project: string): Chat[] {
@@ -61,7 +62,7 @@ function chatsOf(state: State, project: string): Chat[] {
   return [main, ...saved.filter((item) => item.id !== MAIN).reverse()]
 }
 
-type Entry = {
+export type Entry = {
   key: string
   sender: string
   text: string
@@ -113,10 +114,38 @@ export function Thread({ state, project, onFocus }: ThreadProps) {
   const tasks = state.tasks.filter((task) => task.project === project.id && task.message)
   const own = tasks.filter((task) => chatOf(task) === chat.id)
   const total = tokensOf(own).total
+  const entries = entriesOf(state, project.id, chat.id)
+  // A search belongs to one chat, so it can never filter another.
+  const [find, setFind] = useState<{ chat: string; query: string }>()
+  const findButton = useRef<HTMLButtonElement>(null)
+  const query = find?.chat === chat.id ? find.query : undefined
+  const endFind = () => setFind((current) => (current?.chat === chat.id ? undefined : current))
+  const closeFind = () => {
+    endFind()
+    findButton.current?.focus({ preventScroll: true })
+  }
   const choose = (id: string) => {
+    if (id !== chat.id) setFind(undefined)
     setSelected(id)
     remember('chat.' + project.id, id)
   }
+
+  const chatId = chat.id
+  const findable = entries.length > 0
+  // The same key that searches the board.
+  useEffect(() => {
+    if (!findable) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.defaultPrevented) return
+      if (event.metaKey || event.ctrlKey || event.altKey || document.querySelector('dialog[open]')) return
+      if (event.target instanceof Element && event.target.closest('input, textarea, select')) return
+      event.preventDefault()
+      setFind((current) => (current?.chat === chatId ? current : { chat: chatId, query: '' }))
+      document.getElementById(FIND_INPUT)?.focus()
+    }
+    addEventListener('keydown', onKey)
+    return () => removeEventListener('keydown', onKey)
+  }, [findable, chatId])
 
   return (
     <main className="thread chat">
@@ -171,9 +200,43 @@ export function Thread({ state, project, onFocus }: ThreadProps) {
             {() => <UsageTable turns={own.flatMap((task) => task.turns)} />}
           </Popover>
         )}
+        {findable && (
+          <button
+            ref={findButton}
+            type="button"
+            className="chat-trigger chat-icon chat-find-toggle"
+            aria-label="Find in chat"
+            title="Find in chat"
+            aria-expanded={query !== undefined}
+            onClick={() => (query === undefined ? setFind({ chat: chat.id, query: '' }) : closeFind())}
+          >
+            <Search size={17} aria-hidden="true" />
+          </button>
+        )}
+        {(findable || chat.id !== MAIN) && (
+          <Popover
+            key={'actions-' + chat.id}
+            label="Chat actions"
+            className="chat-icon chat-actions"
+            down
+            right
+            trigger={<Ellipsis size={18} aria-hidden="true" />}
+          >
+            {(close) => (
+              <ChatActions
+                project={project}
+                chat={chat}
+                profiles={state.profiles}
+                entries={entries}
+                renamable={chat.id !== MAIN}
+                onDone={close}
+              />
+            )}
+          </Popover>
+        )}
         <Popover
           label="New chat"
-          className="chat-new"
+          className="chat-icon chat-new"
           down
           right
           trigger={<SquarePen size={17} aria-hidden="true" />}
@@ -189,7 +252,18 @@ export function Thread({ state, project, onFocus }: ThreadProps) {
           )}
         </Popover>
       </div>
-      <Conversation key={chat.id} state={state} project={project} chat={chat.id} onFocus={onFocus} />
+      <Conversation
+        key={chat.id}
+        state={state}
+        project={project}
+        chat={chat.id}
+        entries={entries}
+        query={query}
+        onQuery={(next) => setFind({ chat: chat.id, query: next })}
+        onFindClose={closeFind}
+        onFindEnd={endFind}
+        onFocus={onFocus}
+      />
     </main>
   )
 }
@@ -227,15 +301,34 @@ function NewChat({ project, onCreated }: { project: string; onCreated: (id: stri
   )
 }
 
-function Conversation({ state, project, chat, onFocus }: ThreadProps & { chat: string }) {
+function Conversation(
+  props: ThreadProps & {
+    chat: string
+    entries: Entry[]
+    /** Undefined while find is closed. */
+    query?: string
+    onQuery: (query: string) => void
+    onFindClose: () => void
+    onFindEnd: () => void
+  },
+) {
+  const { state, project, chat, entries, query, onQuery, onFindClose, onFindEnd, onFocus } = props
   const draftKey = project.id + '/' + chat
   const [limit, setLimit] = useState(PAGE)
   const [away, setAway] = useState(false)
   const [share, setShare] = useState(() => remembered('share.' + draftKey) !== 'off')
   const scroller = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
-  const entries = entriesOf(state, project.id, chat)
-  const visible = entries.slice(-limit)
+  // Matches come from the whole chat, then page like any other timeline.
+  const needle = searchable(query ?? '').trim()
+  const filtering = needle !== ''
+  const [paged, setPaged] = useState({ needle: '', limit: PAGE })
+  const found = filtering ? entries.filter((entry) => searchable(entry.text).includes(needle)) : entries
+  const shownLimit = !filtering ? limit : paged.needle === needle ? paged.limit : PAGE
+  const visible = found.slice(-shownLimit)
+  // Where the reader was before searching, and the search now on screen.
+  const place = useRef({ top: 0, pinned: true })
+  const applied = useRef('')
   const messages = state.messages.filter(
     (message) => message.project === project.id && chatOf(message) === chat,
   )
@@ -249,6 +342,16 @@ function Conversation({ state, project, chat, onFocus }: ThreadProps & { chat: s
   useLayoutEffect(() => {
     if (pinned.current) toEnd()
   })
+  // Results start at the top. Clearing the search returns to the same spot.
+  useLayoutEffect(() => {
+    const node = scroller.current
+    if (!node || applied.current === needle) return
+    applied.current = needle
+    pinned.current = !needle && place.current.pinned
+    if (pinned.current) node.scrollTop = node.scrollHeight
+    else node.scrollTop = needle ? 0 : place.current.top
+    if (!needle) setAway(!pinned.current)
+  }, [needle])
   // A growing composer takes height from the timeline without rendering it.
   useEffect(() => {
     const node = scroller.current
@@ -262,6 +365,15 @@ function Conversation({ state, project, chat, onFocus }: ThreadProps & { chat: s
 
   return (
     <>
+      {query !== undefined && (
+        <FindBar
+          query={query}
+          found={found.length}
+          total={entries.length}
+          onQuery={onQuery}
+          onClose={onFindClose}
+        />
+      )}
       <div
         className="thread-scroll"
         ref={scroller}
@@ -269,17 +381,27 @@ function Conversation({ state, project, chat, onFocus }: ThreadProps & { chat: s
         role="region"
         aria-label="Conversation"
         onScroll={(event) => {
+          if (filtering) return
           const node = event.currentTarget
           pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < 80
+          place.current = { top: node.scrollTop, pinned: pinned.current }
           setAway(!pinned.current)
         }}
       >
-        {entries.length ? (
+        {filtering && !found.length ? (
+          <p className="chat-no-match">No matches</p>
+        ) : entries.length ? (
           <ol className="timeline">
-            {entries.length > limit && (
+            {found.length > shownLimit && (
               <li className="timeline-more">
-                <button type="button" className="text-button" onClick={() => setLimit(limit + PAGE)}>
-                  Show earlier messages
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() =>
+                    filtering ? setPaged({ needle, limit: shownLimit + PAGE }) : setLimit(limit + PAGE)
+                  }
+                >
+                  {filtering ? 'Show earlier matches' : 'Show earlier messages'}
                 </button>
               </li>
             )}
@@ -288,7 +410,7 @@ function Conversation({ state, project, chat, onFocus }: ThreadProps & { chat: s
                 key={entry.key}
                 state={state}
                 entry={entry}
-                sharedFrom={entry.key === boundary}
+                sharedFrom={!filtering && entry.key === boundary}
                 onFocus={onFocus}
               />
             ))}
@@ -305,7 +427,7 @@ function Conversation({ state, project, chat, onFocus }: ThreadProps & { chat: s
         )}
       </div>
       <div className="composer-wrap">
-        {away && (
+        {away && !filtering && (
           <button
             type="button"
             className="button latest"
@@ -330,8 +452,13 @@ function Conversation({ state, project, chat, onFocus }: ThreadProps & { chat: s
           }}
           onFocus={onFocus}
           onSent={() => {
-            pinned.current = true
-            toEnd()
+            place.current = { top: 0, pinned: true }
+            if (!applied.current) {
+              pinned.current = true
+              toEnd()
+            }
+            // A filter would hide the new message, unless someone is typing one right now.
+            if (document.activeElement?.id !== FIND_INPUT) onFindEnd()
           }}
         />
       </div>

@@ -1,3 +1,4 @@
+import { healthCheck, installCli, managedPath } from './runtime.js'
 import { fileContext, searchFiles } from './context.js'
 import { LoginLinks } from './links.js'
 import { listExtensions, changeMcp, type McpRequest, type Extensions } from './extensions.js'
@@ -32,6 +33,7 @@ import { loginTerminal, pickFolder } from './platform.js'
 const uid = () => randomUUID().replaceAll('-', '').slice(0, 16)
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 const last = (t: Task) => t.turns[t.turns.length - 1]
+const inferredTitle = (prompt: string) => prompt.split('\n')[0].slice(0, 90)
 function byId<T extends { id: string }>(list: T[], id: unknown): T {
   const found = list.find((p) => p.id === id)
   if (!found) throw new Error('Item no longer exists. Refresh the workspace.')
@@ -108,6 +110,10 @@ export class Engine {
   private working(id: string) {
     return this.state.tasks.some((t) => t.agent === id && t.status === 'running')
   }
+  private canDispatch(id: string) {
+    const worker = this.state.profiles.find((p) => p.id === id)
+    return Boolean(worker?.checkedAt && !worker.error && !worker.paused && !this.busy.has(id))
+  }
   private workers(input: unknown): Worker[] {
     if (!Array.isArray(input) || !input.length || input.length > 32) throw new Error('Choose 1–32 sessions.')
     const seen = new Set()
@@ -126,7 +132,7 @@ export class Engine {
     return {
       id: uid(),
       project,
-      title: title || prompt.split('\n')[0].slice(0, 90),
+      title: title || inferredTitle(prompt),
       agent: w.agent,
       mode,
       effort: w.effort,
@@ -139,11 +145,26 @@ export class Engine {
   async action(name: string, data: Record<string, unknown>): Promise<unknown> {
     if (this.closing) throw new Error('Server is stopping.')
     const s = this.state
-    if (name === 'pause') {
+    if (name === 'pause' || name === 'worker-pause') {
       if (typeof data.paused !== 'boolean') throw new Error('Expected a pause setting.')
-      s.paused = data.paused
+      if (name === 'pause') s.paused = data.paused
+      else this.profile(data.id).paused = data.paused
       this.update()
       return {}
+    }
+    if (name === 'doctor') return healthCheck(s.demo)
+    if (name === 'install-cli') {
+      if (s.demo) throw new Error('Installation is disabled in the demo.')
+      if (data.confirmed !== true) throw new Error('Confirm the Antigravity CLI download first.')
+      if (this.busy.has('install-cli')) throw new Error('Installation is already in progress.')
+      this.busy.add('install-cli')
+      try {
+        await installCli(this.root)
+        const restart = process.env.AGYSWARM_AGY_BIN !== managedPath(this.root)
+        return { installed: true, restart }
+      } finally {
+        this.busy.delete('install-cli')
+      }
     }
     if (name === 'pick') return { root: s.demo ? '~/Projects/example' : await pickFolder() }
     if (name === 'project') {
@@ -198,6 +219,16 @@ export class Engine {
       if (!p) s.profiles.push(profile)
       this.persist()
       return profile
+    }
+    if (name === 'rename-thread') {
+      const project = this.project(data.project).id
+      const chat = byId(
+        (s.threads ?? []).filter((item) => item.project === project),
+        data.id,
+      )
+      chat.title = field(data.title, 'thread title', 120)
+      this.persist()
+      return chat
     }
     if (name === 'thread') {
       const project = this.project(data.project).id
@@ -258,6 +289,7 @@ export class Engine {
           p.error = undefined
         }
         if (name === 'stop') p.checkedAt = undefined
+        this.update()
         return p
       }
       if (this.working(p.id) || this.busy.has(p.id)) throw new Error('Wait for this agent to finish.')
@@ -392,6 +424,43 @@ export class Engine {
     }
     const t = byId(s.tasks, data.id)
     if (this.busy.has(t.id)) throw new Error('Wait for the current task operation to finish.')
+    if (name === 'reassign') {
+      if (
+        t.status !== 'queued' ||
+        t.message ||
+        t.workers ||
+        t.dependsOn.length ||
+        t.tree ||
+        t.turns.length !== 1
+      )
+        throw new Error('Only a queued standalone task can be reassigned.')
+      const [worker] = this.workers([data])
+      const prompt = field(data.prompt, 'instructions', 16000)
+      const turn = last(t)
+      if (t.title === inferredTitle(turn.prompt)) t.title = inferredTitle(prompt)
+      t.agent = worker.agent
+      t.effort = worker.effort
+      turn.model = worker.model
+      turn.prompt = prompt
+      this.update()
+      return t
+    }
+    if (name === 'prioritize') {
+      if (t.status !== 'queued' || t.message) throw new Error('Choose a queued task outside chat.')
+      // Rotate this worker's queued slots only. Never jump a waiting chat turn
+      // or change the order of other sessions, historical turns or dependencies.
+      let slot = s.tasks.indexOf(t)
+      for (let i = slot - 1; i >= 0; i--) {
+        const previous = s.tasks[i]
+        if (previous.agent !== t.agent || previous.status !== 'queued') continue
+        if (previous.message) break
+        s.tasks[slot] = previous
+        slot = i
+      }
+      s.tasks[slot] = t
+      this.update()
+      return t
+    }
     if (name === 'cancel') {
       if (t.status === 'running' && this.active.has(t.id)) {
         this.active.get(t.id)!.controller.abort()
@@ -493,6 +562,7 @@ export class Engine {
       for (const example of this.state.tasks) {
         if (
           example.status === 'running' &&
+          this.canDispatch(example.agent) &&
           !this.active.has(example.id) &&
           this.state.tasks.some(
             (t) => t.agent === example.agent && t.status === 'queued' && !t.id.startsWith('example'),
@@ -502,7 +572,7 @@ export class Engine {
       }
     }
     for (const t of this.state.tasks) {
-      if (t.status !== 'queued' || this.working(t.agent) || this.busy.has(t.agent)) continue
+      if (t.status !== 'queued' || !this.canDispatch(t.agent) || this.working(t.agent)) continue
       if (
         !t.dependsOn.every((id) =>
           this.state.tasks.some((d) => d.id === id && d.status === 'done' && d.commit),

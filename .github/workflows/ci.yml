@@ -50,3 +50,21 @@ jobs:
         with:
           name: portable
           path: release/AgySwarm-*.zip
+  launch:
+    needs: portable
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: portable
+          path: release
+      - run: node scripts/verify-portable.mjs

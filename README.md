@@ -22,6 +22,10 @@ npm run demo
 
 The offline demo uses simulated sessions, diffs and counters. It never opens a real login, checks out a repository or spends tokens. Close it with Ctrl+C. For real work, run `npm start` or `npm start -- "/absolute/path/to/repository"`. Run `npm link` after building if you'd like the `agyswarm` command on your PATH.
 
+## Check this computer
+
+Choose **System check** on the welcome screen or in the sidebar to test Git, Antigravity CLI and Docker. The checks run locally when you open the dialog or click **Check again**. A demo check shows simulated results. If the native CLI is missing on Windows or macOS, **Install for AgySwarm only** asks for confirmation before downloading. Restart after installation. Docker is optional for a single native account.
+
 ## Connect accounts
 
 1. Install [Git](https://git-scm.com/downloads) 2.38 or newer and configure your commit name and email. Open a trusted Git repository with an initial commit on a named branch.
@@ -50,15 +54,23 @@ Tasks start from committed HEAD. Uncommitted and ignored project files, local de
 
 Inspect binary files and large patches in the checkout. The inline preview is capped at 64,000 bytes. Applying a task can include more than the displayed excerpt. Native cleanup removes only clean worktrees and retains branches. Docker clones remain for manual review and cleanup. Stop a container when finished to lock its keyring. Closing the browser or server alone leaves it running.
 
+## Manage the queue
+
+- Open the worker’s details and select **Pause**. A running turn finishes. Later work waits while other workers continue. Select **Resume** to dispatch waiting work. A paused global queue still takes precedence.
+- Select a fresh queued Code or Research task and choose **Edit task** to change the worker, model, effort or instructions. Pause first if you want to guarantee time to edit. Tasks that have started or rely on prerequisites keep their original assignment.
+- **Run next** moves a task ahead of other pending work on the same worker. It preserves dependencies, pause settings and the order of earlier chat turns.
+- A stopped worker or a failed sign-in check holds queued work until the account is ready again.
+
 ## Chat controls
 
 ![AgySwarm shared thread in the offline demo](docs/thread.png)
 
+- Use **Find in chat** to search the entire active thread, including messages outside the current view. Use **Chat actions** to rename a named chat or download the current thread as Markdown. An export includes all messages in that chat even when a search is active. It can include private code and prompts. Review it before sharing.
 - **Access** defaults to Plan. Edit works in the worker’s own checkout and puts the change on the board. Full access requires confirmation on every send or retry and passes [`--dangerously-skip-permissions`](https://antigravity.google/docs/cli/reference/). A native worker can execute commands as your OS user. A Docker worker can reach its profile files, mounted checkouts and the network. Review protects the normal merge path only.
 - **Share context** in the recipient menu includes up to 16 earlier messages in this project and chat, with up to 1,600 characters per message. Turn it off to send each worker only its own replies and messages addressed to it. Turning it back on can share earlier messages. A resumed CLI conversation may retain more history. Use a new chat for a separate topic. Concurrent replies are independent. Send a follow-up to have the workers compare their answers.
 - **Tools → Files** attaches up to five committed text files, each up to 16 KiB. An edit follow-up uses the pending checkout’s base revision. File filters are a convenience. Check the selected content before sending it.
 - **Tools → Skills** discovers [Antigravity skills](https://antigravity.google/docs/skills/) in standard project and profile folders, including `.agents/skills`. Select up to five names. Workers are instructed to read their local copies and report unavailable skills. Put shared skills in the repository and commit them first.
-- **Tools → MCP** manages [MCP servers](https://antigravity.google/docs/mcp/) through the selected account’s CLI. Add an HTTPS endpoint or a local command, toggle a server or remove it. Only use trusted servers and commands. Set up secrets and any external authentication separately in the respective environment.
+- **Tools → MCP** manages [MCP servers](https://antigravity.google/docs/mcp/) through the selected account’s CLI. Add an HTTPS endpoint or a local command, toggle a server or remove it. Replacing a disabled server with the same name can enable it again. Only use trusted servers and commands. Set up secrets and any external authentication separately in the respective environment.
 - Press **N** for a new task, **P** to open a project and **/** to search the board. In chat, Enter sends and Shift+Enter adds a new line.
 
 ## Usage and privacy
@@ -92,5 +104,13 @@ npm pack
 ```
 
 Run `bash docker/smoke.sh` on a Docker-enabled Linux or macOS machine to exercise disposable workers. Run `npm run portable` on a Mac or Linux host with curl, tar, unzip and zip to create both archives in `release/`. The build verifies the pinned Node.js downloads against their checksums. The CI workflow targets Windows, macOS and Linux. The test suite uses temporary repositories and controlled CLI fixtures. No Google subscription is needed for tests.
+
+Additional checks after building are available for local integrations.
+
+| Command | Coverage |
+| --- | --- |
+| `npm run verify:cli -- /absolute/path/to/agy` | Exercises the installed CLI’s MCP add, list, update, enable, disable and remove operations in disposable profiles. |
+| `npm run verify:workers` | Starts two offline Docker workers using the local `agyswarm-worker:1` image. Tests link delivery and cancellation with separate keyrings and no Google connection. Build the image from `docker/` first. |
+| `npm run verify:portable` | Extracts the current platform ZIP to a temporary path containing spaces, tests the launcher, checks demo and empty live workspaces, and closes both test processes. |
 
 [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

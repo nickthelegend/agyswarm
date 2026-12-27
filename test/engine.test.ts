@@ -548,3 +548,192 @@ test('an attachment added after the coding checkout cannot supersede its pending
   assert.equal(readFileSync(join(source, 'app.txt'), 'utf8'), 'pending edit\n')
   assert.equal(readFileSync(join(source, 'new.txt'), 'utf8'), 'added later\n')
 })
+
+test('a worker pause persists, finishes active work and resumes independently of a global pause', async (t) => {
+  const calls: AgyOptions[] = []
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const { action, first, second, launch, root, engine, task } = await setup(t, async (options) => {
+    calls.push(options)
+    if (calls.length === 1) await gate
+  })
+  const active = await launch('Already working')
+  const id = first.agent
+  let waiting: string, other: string
+  try {
+    await waitUntil(() => calls.length === 1)
+    await assert.rejects(action('worker-pause', { id, paused: 'true' }))
+    await action('worker-pause', { id, paused: true })
+    waiting = await launch('Wait for this worker')
+    other = await launch('Other account', 'task', [second])
+    assert.equal(load(root).profiles.find((p) => p.id === id)?.paused, true)
+    assert.equal(task(active).status, 'running')
+    assert.equal(calls[0].signal.aborted, false)
+  } finally {
+    release()
+  }
+  await engine.idle()
+  assert.equal(task(active).status, 'review')
+  assert.equal(task(other).status, 'review')
+  assert.equal(task(waiting).status, 'queued')
+  await action('pause', { paused: true })
+  await action('worker-pause', { id, paused: false })
+  assert.equal(load(root).profiles.find((p) => p.id === id)?.paused, false)
+  assert.equal(task(waiting).status, 'queued')
+  await action('pause', { paused: false })
+  await engine.idle()
+  assert.equal(task(waiting).status, 'review')
+  assert.deepEqual(
+    calls.map((call) => call.prompt),
+    ['Already working', 'Other account', 'Wait for this worker'],
+  )
+})
+
+test('reassignment validates the entire edit and updates only inferred titles on fresh standalone tasks', async (t) => {
+  const calls: AgyOptions[] = []
+  const { action, first, second, project, state, launch, task, engine, root } = await setup(
+    t,
+    async (options) => {
+      calls.push(options)
+    },
+  )
+  await action('pause', { paused: true })
+  const id = await launch('Initial title\nOriginal details')
+  const named = (await action('launch', {
+    project,
+    workers: [first],
+    prompt: 'Details',
+    title: 'Keep this title',
+  })) as Task
+  const fresh = structuredClone(task(id))
+  const target = state.profiles.find((p) => p.id === second.agent)!
+  const edit = { id, ...second, prompt: 'New title\nUpdated details' }
+  for (const invalid of [{ prompt: '  ' }, { model: '--flag' }, { effort: 'invalid' }, { agent: 'unknown' }])
+    await assert.rejects(action('reassign', { ...edit, ...invalid }))
+  target.error = 'Refresh failed'
+  await assert.rejects(action('reassign', edit))
+  target.error = undefined
+  assert.deepEqual(task(id), fresh)
+  await action('worker-pause', { id: second.agent, paused: true })
+  await action('reassign', edit)
+  await action('reassign', { ...edit, id: named.id })
+  assert.equal(named.title, 'Keep this title')
+  assert.equal(task(id).title, 'New title')
+  assert.equal(task(id).agent, second.agent)
+  assert.equal(task(id).turns[0].prompt, edit.prompt)
+  assert.equal(task(id).turns[0].model, second.model)
+  assert.equal(task(id).effort, second.effort)
+  assert.equal(load(root).tasks[0].title, 'New title')
+  await action('cancel', { id: named.id })
+  await action('pause', { paused: false })
+  assert.equal(task(id).status, 'queued')
+  await action('worker-pause', { id: second.agent, paused: false })
+  await engine.idle()
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].runner, 'docker')
+  assert.equal(calls[0].model, second.model)
+  assert.equal(calls[0].effort, second.effort)
+  assert.equal(calls[0].prompt, edit.prompt)
+  await assert.rejects(action('reassign', edit))
+  await action('pause', { paused: true })
+  await action('follow', { id })
+  await assert.rejects(action('reassign', edit))
+  const swarm = await launch('Coordinate', 'swarm', [first, second])
+  await assert.rejects(action('reassign', { ...edit, id: swarm }))
+})
+
+test('run next moves queued work without passing chat turns or changing another worker’s order', async (t) => {
+  const calls: string[] = []
+  const { action, first, second, launch, task, engine, state, project, root } = await setup(
+    t,
+    async (options) => {
+      calls.push(options.prompt)
+    },
+  )
+  await action('pause', { paused: true })
+  const before = await launch('Before chat')
+  await action('chat', { project, workers: [first], text: 'Check our progress' })
+  const chat = state.tasks.at(-1)!
+  const later = await launch('Later')
+  const other = await launch('Another worker', 'task', [second])
+  const next = await launch('Next')
+  const createdAt = task(next).createdAt
+  await action('worker-pause', { id: second.agent, paused: true })
+  await assert.rejects(action('prioritize', { id: chat.id }))
+  await assert.rejects(action('reassign', { id: chat.id, ...second, prompt: 'Skip history' }))
+  await action('prioritize', { id: next })
+  assert.deepEqual(
+    load(root).tasks.map((task) => task.id),
+    [before, chat.id, next, other, later],
+  )
+  assert.equal(task(next).createdAt, createdAt)
+  assert.equal(calls.length, 0)
+  await action('pause', { paused: false })
+  await engine.idle()
+  assert.equal(calls[0], 'Before chat')
+  assert.match(calls[1], /Check our progress/)
+  assert.deepEqual(calls.slice(2), ['Next', 'Later'])
+  assert.equal(task(other).status, 'queued')
+  await assert.rejects(action('prioritize', { id: next }))
+})
+
+test('prioritizing a blocked task still waits for the prerequisite commit', async (t) => {
+  const calls: string[] = []
+  const { action, first, launch, task, engine } = await setup(t, async (options) => {
+    calls.push(options.prompt)
+    writeFileSync(join(options.cwd, 'app.txt'), options.prompt + '\n')
+  })
+  await action('worker-pause', { id: first.agent, paused: true })
+  const parent = await launch('First change')
+  const child = await launch('Dependent change')
+  task(child).dependsOn.push(parent)
+  await assert.rejects(action('reassign', { id: child, ...first, prompt: 'Replace it' }))
+  await action('prioritize', { id: child })
+  assert.equal(task(child).status, 'queued')
+  await action('worker-pause', { id: first.agent, paused: false })
+  await engine.idle()
+  assert.deepEqual(calls, ['First change'])
+  assert.equal(task(parent).status, 'review')
+  assert.equal(task(child).status, 'queued')
+  await action('diff', { id: parent })
+  await action('apply', { id: parent })
+  await engine.idle()
+  assert.deepEqual(calls, ['First change', 'Dependent change'])
+  assert.equal(task(child).tree?.base, task(parent).commit)
+})
+
+test('stopped and failed profiles retain queued work until the account is ready again', async (t) => {
+  const calls: string[] = []
+  const { action, launch, first, second, task, state, engine } = await setup(t, async (options) => {
+    calls.push(options.prompt)
+  })
+  await action('pause', { paused: true })
+  const one = await launch('Refresh needed')
+  const two = await launch('Docker stopped', 'task', [second])
+  // Simulate a failed refresh and a stopped Docker worker without contacting either service.
+  const failed = state.profiles.find((p) => p.id === first.agent)!
+  const stopped = state.profiles.find((p) => p.id === second.agent)!
+  failed.error = 'Unavailable'
+  stopped.checkedAt = undefined
+  await action('pause', { paused: false })
+  await action('prioritize', { id: one })
+  await engine.idle()
+  assert.equal(calls.length, 0)
+  for (const id of [one, two]) {
+    assert.equal(task(id).status, 'queued')
+    assert.equal(task(id).turns[0].startedAt, undefined)
+    assert.equal(task(id).turns[0].error, undefined)
+  }
+  failed.error = undefined
+  await action('worker-pause', { id: first.agent, paused: false })
+  await engine.idle()
+  assert.equal(task(one).status, 'review')
+  assert.equal(task(two).status, 'queued')
+  stopped.checkedAt = Date.now()
+  await action('worker-pause', { id: second.agent, paused: false })
+  await engine.idle()
+  assert.equal(task(two).status, 'review')
+  assert.deepEqual(calls, ['Refresh needed', 'Docker stopped'])
+})

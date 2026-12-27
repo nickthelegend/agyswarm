@@ -1,6 +1,7 @@
 import type { Worktree } from './worktrees.js'
 
 export type Profile = {
+  paused?: boolean
   id: string
   name: string
   runner: 'native' | 'docker'

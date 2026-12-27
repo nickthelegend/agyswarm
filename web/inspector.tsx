@@ -1,13 +1,38 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowUp, Check, CircleStop, FileDiff, GitMerge, Pencil, Power, RotateCcw, X } from 'lucide-react'
-import type { Profile, Project, State, Task } from '../src/model.js'
+import {
+  ArrowUp,
+  Check,
+  CircleStop,
+  FileDiff,
+  GitMerge,
+  ListStart,
+  Pause,
+  Pencil,
+  Play,
+  Power,
+  RotateCcw,
+  X,
+} from 'lucide-react'
+import type { Profile, Project, State, Task, Worker } from '../src/model.js'
 import { call, useAction } from './api.js'
 import { Connect } from './forms.js'
+import { WorkerRows } from './launch.js'
 import type { Focus } from './lib.js'
-import { compact, errorOf, modelOf, since, statusLabel, tokensOf } from './lib.js'
+import { compact, errorOf, isReady, lastTurn, modelOf, since, statusLabel, tokensOf } from './lib.js'
 import { Prose } from './prose.js'
 import { Checkout, PlanReview, Review } from './review.js'
-import { Avatar, Changes, Elapsed, Problem, Section, Spinner, StatusIcon, UsageTable, useNow } from './ui.js'
+import {
+  Avatar,
+  Changes,
+  Elapsed,
+  Problem,
+  Section,
+  Select,
+  Spinner,
+  StatusIcon,
+  UsageTable,
+  useNow,
+} from './ui.js'
 
 export function Inspector(props: {
   state: State
@@ -90,6 +115,34 @@ function TaskDetails({
       : []
   const leaveReview = useCallback(() => setReviewing(''), [])
 
+  const [editing, setEditing] = useState(false)
+  const [moved, setMoved] = useState(false)
+  const editButton = useRef<HTMLButtonElement>(null)
+  const wasEditing = useRef(false)
+  useEffect(() => {
+    // The button can't take focus until the save has settled.
+    if (!editing && busy) return
+    if (wasEditing.current && !editing) editButton.current?.focus({ preventScroll: true })
+    wasEditing.current = editing
+  }, [editing, busy])
+  const queued = task.status === 'queued'
+  // Only untouched standalone work can change hands. Swarm and chat work is pinned.
+  const editable =
+    queued &&
+    !task.message &&
+    !task.workers &&
+    task.dependsOn.length === 0 &&
+    !task.tree &&
+    task.turns.length === 1
+  const editorOpen = editing && editable
+  const holding = [state.paused && 'The queue', agent?.paused && agent.name].filter(Boolean)
+  const queueNote = [
+    moved && 'Moved to the front.',
+    holding.length > 0 && `${holding.join(' and ')} ${holding.length > 1 ? 'are' : 'is'} paused.`,
+  ]
+    .filter(Boolean)
+    .join(' ')
+
   if (reviewable && reviewing === revision)
     return (
       <Review
@@ -165,7 +218,28 @@ function TaskDetails({
         </Section>
       )}
 
-      {task.turns.map((turn, index) => (
+      {editorOpen && (
+        <QueuedEditor
+          state={state}
+          task={task}
+          busy={!!busy}
+          error={error}
+          onCancel={() => setEditing(false)}
+          onSave={(worker, prompt) =>
+            void run('reassign', async () => {
+              await call('reassign', { id: task.id, ...worker, prompt })
+              setEditing(false)
+            })
+          }
+        />
+      )}
+      {editing && !editable && !busy && !error && (
+        <p className="warn" role="status">
+          This task left the queue. Your edits weren’t saved.
+        </p>
+      )}
+
+      {(editorOpen ? [] : task.turns).map((turn, index) => (
         <section className="turn" key={index}>
           <p className="turn-prompt">{turn.prompt}</p>
           {turn.text &&
@@ -213,8 +287,45 @@ function TaskDetails({
 
       <Checkout state={state} task={task} />
 
-      <Problem>{error}</Problem>
-      {active && (
+      {!editorOpen && <Problem>{error}</Problem>}
+      {queued && !editorOpen && queueNote && (
+        <p className={holding.length ? 'warn' : 'quiet'} role="status">
+          {queueNote}
+        </p>
+      )}
+      {queued && !task.message && !editorOpen && (
+        <div className="queue-actions">
+          <button
+            type="button"
+            className="button"
+            title="Starts before other queued tasks, once it’s ready"
+            disabled={!!busy}
+            onClick={() =>
+              void run('prioritize', async () => {
+                setMoved(false)
+                await call('prioritize', { id: task.id })
+                setMoved(true)
+              })
+            }
+          >
+            {busy === 'prioritize' ? <Spinner /> : <ListStart size={16} aria-hidden="true" />}
+            Run next
+          </button>
+          {editable && (
+            <button
+              ref={editButton}
+              type="button"
+              className="button"
+              disabled={!!busy}
+              onClick={() => setEditing(true)}
+            >
+              <Pencil size={15} aria-hidden="true" />
+              Edit task
+            </button>
+          )}
+        </div>
+      )}
+      {active && !editorOpen && (
         <button
           type="button"
           className="button"
@@ -260,6 +371,110 @@ function TaskDetails({
           </button>
         ))}
     </>
+  )
+}
+
+/** Hand queued work to another account, or reword it, before anything has run. */
+function QueuedEditor(props: {
+  state: State
+  task: Task
+  busy: boolean
+  error: string
+  onCancel: () => void
+  onSave: (worker: Worker, prompt: string) => void
+}) {
+  const { state, task, busy, error, onCancel, onSave } = props
+  const { profiles } = state
+  const turn = lastTurn(task)
+  const [worker, setWorker] = useState<Worker>({
+    agent: task.agent,
+    model: turn?.model ?? '',
+    effort: task.effort,
+  })
+  const [prompt, setPrompt] = useState(turn?.prompt ?? '')
+  const profile = profiles.find((item) => item.id === worker.agent)
+  const valid = !!profile && isReady(profile) && prompt.trim() !== ''
+  const save = () => {
+    if (valid && !busy) onSave({ ...worker, model: worker.model.trim() }, prompt.trim())
+  }
+  return (
+    <form
+      className="queue-edit"
+      aria-label="Edit queued task"
+      onSubmit={(event) => {
+        event.preventDefault()
+        save()
+      }}
+      onKeyDown={(event) => {
+        // Escape leaves the editor first, not the whole panel.
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          if (!busy) onCancel()
+        } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+          event.preventDefault()
+          save()
+        }
+      }}
+    >
+      <Select
+        aria-label="Account"
+        value={worker.agent}
+        onChange={(event) => {
+          const next = profiles.find((item) => item.id === event.target.value)
+          if (!next) return
+          // Model names belong to an account, so a new one starts on its own preference.
+          const model = next.id === task.agent ? (turn?.model ?? '') : next.model
+          setWorker({ agent: next.id, model, effort: worker.effort })
+        }}
+      >
+        {!profile && (
+          <option value={worker.agent} disabled>
+            Removed account
+          </option>
+        )}
+        {profiles.map((item) => (
+          <option key={item.id} value={item.id} disabled={!isReady(item)}>
+            {item.name}
+            {!isReady(item) ? ' · Not ready' : item.paused ? ' · Paused' : ''}
+          </option>
+        ))}
+      </Select>
+      <WorkerRows
+        profiles={profiles}
+        workers={[worker]}
+        named={false}
+        onChange={(agent, value) => setWorker({ agent, ...value })}
+      />
+      <textarea
+        className="input"
+        autoFocus
+        rows={6}
+        maxLength={16000}
+        aria-label="Instructions"
+        value={prompt}
+        onChange={(event) => setPrompt(event.target.value)}
+      />
+      {(!profile || !isReady(profile)) && (
+        <p className="warn" role="status">
+          Choose an account that’s signed in.
+        </p>
+      )}
+      {profile?.paused && isReady(profile) && (
+        <p className="warn" role="status">
+          {profile.name} is paused. This will wait.
+        </p>
+      )}
+      <Problem>{error}</Problem>
+      <div className="actions">
+        <button type="button" className="button" disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+        <button className="button primary" disabled={!valid || busy}>
+          {busy && <Spinner />}
+          Save
+        </button>
+      </div>
+    </form>
   )
 }
 
@@ -332,6 +547,49 @@ function FollowUp({ task }: { task: Task }) {
   )
 }
 
+/** Holds back one account's queue. The switch in the top bar holds back everyone's. */
+function WorkerDispatch({ state, profile }: { state: State; profile: Profile }) {
+  const { busy, error, run } = useAction()
+  const paused = !!profile.paused
+  const running = state.tasks.some((task) => task.agent === profile.id && task.status === 'running')
+  const note = paused
+    ? running
+      ? 'The running turn will finish.'
+      : 'New tasks will wait in the queue.'
+    : state.paused
+      ? 'The whole queue is paused.'
+      : 'Pausing lets running turns finish.'
+  return (
+    <>
+      <div className="queue-worker">
+        <div role="status">
+          <b className={paused ? 'warn' : undefined}>{paused ? 'Paused' : 'Accepting tasks'}</b>
+          <small>{note}</small>
+        </div>
+        <button
+          type="button"
+          className="button"
+          aria-label={(paused ? 'Resume ' : 'Pause ') + profile.name}
+          disabled={!!busy}
+          onClick={() =>
+            void run('worker-pause', () => call('worker-pause', { id: profile.id, paused: !paused }))
+          }
+        >
+          {busy ? (
+            <Spinner />
+          ) : paused ? (
+            <Play size={15} aria-hidden="true" />
+          ) : (
+            <Pause size={15} aria-hidden="true" />
+          )}
+          {paused ? 'Resume' : 'Pause'}
+        </button>
+      </div>
+      <Problem>{error}</Problem>
+    </>
+  )
+}
+
 function AccountDetails({ state, profile, onEdit }: { state: State; profile: Profile; onEdit: () => void }) {
   const { busy, error, run } = useAction()
   const now = useNow(30_000)
@@ -352,6 +610,8 @@ function AccountDetails({ state, profile, onEdit }: { state: State; profile: Pro
           <Pencil size={16} />
         </button>
       </div>
+
+      <WorkerDispatch state={state} profile={profile} />
 
       <Connect profile={profile} demo={state.demo} />
 

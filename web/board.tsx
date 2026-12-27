@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { GitBranch, PanelRight, Plus, RefreshCw, X } from 'lucide-react'
+import { GitBranch, PanelRight, Pause, Plus, RefreshCw, X } from 'lucide-react'
 import type { Profile, Project, State, Task } from '../src/model.js'
 import { call, useAction } from './api.js'
 import type { Focus, Lane } from './lib.js'
@@ -18,6 +18,7 @@ import {
 } from './lib.js'
 import { Launch } from './launch.js'
 import { Avatar, Changes, Elapsed, StatusIcon, useNow } from './ui.js'
+import './queue.css'
 
 type BoardProps = {
   state: State
@@ -202,6 +203,14 @@ function Session(props: {
       ? state.projects.find((item) => item.id === running.project)?.name
       : undefined
   const resting = profile.error ? 'Needs attention' : !profile.checkedAt ? 'Not signed in' : 'Idle'
+  // Paused takes the place of "Idle". When that line is needed for something else, it takes the model's.
+  const idlePause = profile.paused && !running && isReady(profile)
+  const hold = (text: string) => (
+    <span className="session-hold warn">
+      <Pause size={13} aria-hidden="true" />
+      {text}
+    </span>
+  )
 
   return (
     <article className={'session' + (running ? ' live' : '') + (selected ? ' selected' : '')}>
@@ -236,12 +245,18 @@ function Session(props: {
         </>
       ) : (
         <>
-          <p className={'session-task resting' + (isReady(profile) ? '' : ' warn')}>{resting}</p>
+          <p className={'session-task resting' + (isReady(profile) ? '' : ' warn')}>
+            {idlePause ? hold('Paused') : resting}
+          </p>
           <p className="session-now resting">{queued ? queued + ' queued' : ''}</p>
         </>
       )}
       <p className="session-foot">
-        <span>{turn?.model || profile.model || 'CLI default'}</span>
+        {profile.paused && !idlePause ? (
+          hold(running ? 'Pausing after turn' : 'Paused')
+        ) : (
+          <span>{turn?.model || profile.model || 'CLI default'}</span>
+        )}
         {total != null && <span className="mono">{compact(total)}</span>}
       </p>
     </article>
@@ -257,7 +272,6 @@ function Lanes(props: { state: State; tasks: Task[]; focus?: Focus; onFocus: (fo
   const groups: Record<Lane, Task[]> = { queued: [], running: [], needs: [], done: [] }
   for (const task of tasks) groups[laneOf(task)].push(task)
   const touched = (task: Task) => lastTurn(task)?.endedAt ?? task.createdAt
-  groups.queued.sort((a, b) => a.createdAt - b.createdAt)
   groups.running.sort((a, b) => a.createdAt - b.createdAt)
   groups.needs.sort((a, b) => touched(b) - touched(a))
   groups.done.sort((a, b) => touched(b) - touched(a))
@@ -352,6 +366,9 @@ function Card(props: { state: State; task: Task; now: number; selected: boolean;
       )}
       {failure && <span className="card-error">{failure}</span>}
       {task.status === 'queued' && blocker && <span className="card-wait">After “{blocker.title}”</span>}
+      {task.status === 'queued' && !blocker && agent?.paused && (
+        <span className="card-wait">Account paused</span>
+      )}
       <span className="card-foot">
         {task.changes && task.changes.files > 0 ? (
           <Changes value={task.changes} />
