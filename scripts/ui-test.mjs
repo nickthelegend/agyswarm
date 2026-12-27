@@ -161,7 +161,8 @@ try {
         .getByText(/^Merged/)
         .first()
         .waitFor()
-      assert.equal(readFileSync(join(repo, 'app.txt'), 'utf8'), 'updated\n')
+      // Git for Windows may check the reviewed change out as CRLF.
+      assert.match(readFileSync(join(repo, 'app.txt'), 'utf8'), /^updated\r?\n$/)
       await button('Close details').click()
       await button('Thread').click()
       await page.getByLabel('Message', { exact: true }).fill('What changed?')
