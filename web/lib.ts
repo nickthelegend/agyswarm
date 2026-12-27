@@ -27,6 +27,13 @@ export const onBoard = (state: State, project: string) =>
 export const isReady = (profile: Profile) =>
   Boolean(profile.checkedAt) && !profile.error && profile.models.length > 0
 
+/** Where a worker runs, in the words used when it was added. */
+export const runnerLabel: Record<Profile['runner'], string> = {
+  native: 'This computer',
+  private: 'Separate Google account',
+  docker: 'Docker',
+}
+
 export function statusLabel(task: Task): string {
   if (task.status === 'failed') return 'Failed'
   if (task.status === 'review') {

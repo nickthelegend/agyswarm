@@ -7,6 +7,7 @@ import { mkdir } from 'node:fs/promises'
 import type { Readable } from 'node:stream'
 import { stripVTControlCharacters } from 'node:util'
 import { agyBin, profileEnv, type Runner } from './agy.js'
+import { cancelPrivate, privateCommand, jobId } from './private.js'
 import { dockerCommand } from './docker.js'
 
 const maxLength = 16384
@@ -67,6 +68,7 @@ export async function manualLogin(
   runner: Runner,
   onUrl: (url: string) => void,
 ): Promise<number> {
+  if (runner !== 'native' && runner !== 'docker') throw new Error('Use AgySwarm to sign in to this worker.')
   const { bin, args } =
     runner === 'docker' ? dockerCommand(home, undefined, false) : { bin: agyBin(), args: [] }
   const env = runner === 'native' ? profileEnv(home) : undefined
@@ -143,5 +145,79 @@ export async function browserLogin(home: string, signal: AbortSignal): Promise<v
   } finally {
     signal.removeEventListener('abort', stop)
     clearTimeout(force)
+  }
+}
+
+// Run the browser flow inside the private environment. Chrome, Edge or Safari
+// returns to agy's own localhost listener. Only an outbound URL goes to the
+// authenticated dashboard; never relay a code or persist the CLI transcript.
+export async function privateLogin(home: string, signal: AbortSignal, onUrl: (url: string) => void) {
+  signal.throwIfAborted()
+  const id = jobId()
+  const { bin, args, ...options } = privateCommand(home, undefined, id)
+  const child = spawn(bin, [...args, 'login'], {
+    ...options,
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let notified = false
+  let stopping: Promise<void> | undefined
+  let force: NodeJS.Timeout | undefined
+  function stop() {
+    stopping ??= cancelPrivate(home, id)
+      .catch(() => {})
+      .finally(() => {
+        if (child.exitCode === null && child.signalCode === null) {
+          force = setTimeout(() => child.kill('SIGKILL'), 2000)
+          force.unref()
+        }
+      })
+  }
+  signal.addEventListener('abort', stop, { once: true })
+  const timeout = setTimeout(() => {
+    if (!notified) stop()
+  }, 45000)
+  for (const stream of [child.stdout, child.stderr]) {
+    let tail = ''
+    stream.setEncoding('utf8').on('data', (chunk: string) => {
+      if (notified || stopping) return
+      const parts = (tail + chunk).split(/\s+/)
+      tail = parts.pop() ?? ''
+      if (tail.length > maxLength + 256) tail = ''
+      for (const part of parts) {
+        const url = stripVTControlCharacters(part).replace(/^[<"(`]+|[>"`)]+$/g, '')
+        if (!isGoogleSignInUrl(url)) continue
+        // Manual/headless redirects cannot complete in this browser flow.
+        const dest = new URL(url).searchParams.get('redirect_uri')
+        if (dest) {
+          const redirect = URL.parse(dest)
+          if (
+            !redirect ||
+            redirect.protocol !== 'http:' ||
+            !['localhost', '127.0.0.1', '[::1]'].includes(redirect.hostname)
+          )
+            continue
+        }
+        notified = true
+        tail = ''
+        onUrl(url)
+        return
+      }
+    })
+  }
+  try {
+    const [code] = await once(child, 'close')
+    await stopping
+    signal.throwIfAborted()
+    if (code !== 0 || !notified || stopping)
+      throw new Error(
+        notified
+          ? 'Google sign-in did not finish. Use a browser on this computer and allow localhost forwarding.'
+          : 'Antigravity did not provide a browser link. Check the Linux worker setup and try again.',
+      )
+  } finally {
+    clearTimeout(timeout)
+    clearTimeout(force)
+    signal.removeEventListener('abort', stop)
   }
 }

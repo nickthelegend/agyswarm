@@ -19,7 +19,17 @@ import { call, useAction } from './api.js'
 import { Connect } from './forms.js'
 import { WorkerRows } from './launch.js'
 import type { Focus } from './lib.js'
-import { compact, errorOf, isReady, lastTurn, modelOf, since, statusLabel, tokensOf } from './lib.js'
+import {
+  compact,
+  errorOf,
+  isReady,
+  lastTurn,
+  modelOf,
+  runnerLabel,
+  since,
+  statusLabel,
+  tokensOf,
+} from './lib.js'
 import { Prose } from './prose.js'
 import { Checkout, PlanReview, Review } from './review.js'
 import {
@@ -40,7 +50,8 @@ export function Inspector(props: {
   project: Project
   focus: Focus
   onFocus: (focus: Focus) => void
-  onAddAccount: () => void
+  onAddLocal: () => void
+  onAddPrivate: () => void
   onEdit: (profile: Profile) => void
   onClose: () => void
 }) {
@@ -77,7 +88,8 @@ export function Inspector(props: {
             <AccountDetails
               state={state}
               profile={profile}
-              onLocal={local ? () => onFocus({ kind: 'account', id: local.id }) : props.onAddAccount}
+              onAddPrivate={props.onAddPrivate}
+              onLocal={local ? () => onFocus({ kind: 'account', id: local.id }) : props.onAddLocal}
               onEdit={() => onEdit(profile)}
             />
           )}
@@ -298,7 +310,9 @@ function TaskDetails({
         </section>
       ))}
 
-      {resumable && !task.message && !task.superseded && <FollowUp task={task} />}
+      {resumable && !task.message && !task.superseded && (
+        <FollowUp task={task} separate={agent?.runner === 'private'} />
+      )}
       {task.message && !task.superseded && <p className="quiet">Continue this conversation in Chat.</p>}
 
       {task.turns.some((turn) => turn.startedAt) && (
@@ -529,7 +543,7 @@ function QueuedEditor(props: {
   )
 }
 
-function FollowUp({ task }: { task: Task }) {
+function FollowUp({ task, separate }: { task: Task; separate: boolean }) {
   const [text, setText] = useState('')
   const { busy, error, run } = useAction()
   const [asking, setAsking] = useState(false)
@@ -573,7 +587,10 @@ function FollowUp({ task }: { task: Task }) {
       />
       {asking && (
         <div className="permission" role="group" aria-label="Full access">
-          <p>Allow full access for this turn? The agent won’t ask before acting.</p>
+          <p>
+            Allow full access for this turn? The agent won’t ask before acting.
+            {separate && ' A separate account isn’t a security sandbox.'}
+          </p>
           <button type="button" className="button" autoFocus onClick={() => setAsking(false)}>
             Cancel
           </button>
@@ -646,11 +663,13 @@ function AccountDetails({
   profile,
   onEdit,
   onLocal,
+  onAddPrivate,
 }: {
   state: State
   profile: Profile
   onEdit: () => void
   onLocal: () => void
+  onAddPrivate: () => void
 }) {
   const { busy, error, run } = useAction()
   const now = useNow(30_000)
@@ -661,11 +680,7 @@ function AccountDetails({
         <Avatar profiles={state.profiles} id={profile.id} large />
         <div>
           <h2 className="inspector-title">{profile.name}</h2>
-          <p>
-            {[profile.plan, profile.runner === 'docker' ? 'Docker' : 'This computer']
-              .filter(Boolean)
-              .join(' · ')}
-          </p>
+          <p>{[profile.plan, runnerLabel[profile.runner]].filter(Boolean).join(' · ')}</p>
         </div>
         <button type="button" className="icon-button" aria-label={'Edit ' + profile.name} onClick={onEdit}>
           <Pencil size={16} />
@@ -675,6 +690,11 @@ function AccountDetails({
       <WorkerDispatch state={state} profile={profile} />
 
       <Connect profile={profile} demo={state.demo} onLocal={onLocal} />
+      {profile.runner === 'docker' && !state.demo && (
+        <button type="button" className="text-button" onClick={onAddPrivate}>
+          Add an account without Docker
+        </button>
+      )}
 
       <Section
         title="Reported quota"

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, CircleAlert, CircleDashed, Download, MonitorCheck, RefreshCw } from 'lucide-react'
+import { Check, CircleAlert, CircleDashed, Download, MonitorCheck, Power, RefreshCw } from 'lucide-react'
 import type { Profile } from '../src/model.js'
 import { call, notify, useAction } from './api.js'
 import { CopyLine, Dialog, Problem, Spinner } from './ui.js'
@@ -34,6 +34,7 @@ function install(): Promise<Installed> {
 }
 
 const RESTART = 'Installed. Close AgySwarm in your terminal, then open it again.'
+const RESTART_DESKTOP = 'Installed. Quit AgySwarm below, then open it again.'
 
 const fallback: Record<Tool['id'], string> = {
   git: 'Install Git, then restart AgySwarm.',
@@ -42,28 +43,32 @@ const fallback: Record<Tool['id'], string> = {
 }
 
 /** What the tool is for, and whether this setup can do without it. */
-function need(tool: Tool, checks: Tool[], profiles: Profile[]): { required: boolean; why: string } {
+function need(tool: Tool, profiles: Profile[]): { required: boolean; why: string } {
   if (tool.id === 'git') return { required: true, why: 'Every project needs Git on this computer.' }
-  if (tool.id === 'docker')
+  if (tool.id === 'docker') {
+    const required = profiles.some((profile) => profile.runner === 'docker')
     return {
-      required: profiles.some((profile) => profile.runner === 'docker'),
-      why: 'Extra workers run in Docker.',
+      required,
+      why: required ? 'Your Docker workers need it.' : 'Only needed if you add a Docker worker.',
     }
-  const docker = checks.some((check) => check.id === 'docker' && check.ok)
-  const native = profiles.some((profile) => profile.runner === 'native')
+  }
+  // The first worker uses this computer unless someone chooses otherwise.
+  const required = !profiles.length || profiles.some((profile) => profile.runner === 'native')
   return {
-    required: native || !docker,
-    why: native || !docker ? 'The worker on this computer needs it.' : 'Docker workers don’t need it.',
+    required,
+    why: required ? 'The worker on this computer needs it.' : 'Your workers use their own copy.',
   }
 }
 
 export function SystemCheck({
   profiles,
   demo,
+  desktop = false,
   className,
 }: {
   profiles: Profile[]
   demo: boolean
+  desktop?: boolean
   className: string
 }) {
   const [open, setOpen] = useState(false)
@@ -82,7 +87,8 @@ export function SystemCheck({
         // Outside the drawer, which hides and restyles what it contains.
         createPortal(
           <Dialog title="System check" onClose={() => setOpen(false)}>
-            <Health profiles={profiles} demo={demo} />
+            <Health profiles={profiles} demo={demo} desktop={desktop} />
+            {desktop && <Quit />}
           </Dialog>,
           document.body,
         )}
@@ -90,7 +96,55 @@ export function SystemCheck({
   )
 }
 
-function Health({ profiles, demo }: { profiles: Profile[]; demo: boolean }) {
+/** The desktop app has no window of its own, so this is how it stops. */
+function Quit() {
+  // Undefined until first used, so focus only returns to the button after a visit.
+  const [asking, setAsking] = useState<boolean>()
+  const { busy, error, run } = useAction()
+  const id = useId()
+  if (!asking)
+    return (
+      <div className="health-quit">
+        <button
+          type="button"
+          className="text-button"
+          data-testid="quit"
+          autoFocus={asking === false}
+          onClick={() => setAsking(true)}
+        >
+          <Power size={16} aria-hidden="true" />
+          Quit AgySwarm
+        </button>
+      </div>
+    )
+  return (
+    <div className="health-quit" role="group" aria-label="Quit AgySwarm">
+      <p id={id}>
+        <span className="warn">This stops active tasks and signs out separate Google accounts.</span> Closing
+        the browser alone keeps AgySwarm running.
+      </p>
+      <Problem>{error}</Problem>
+      <div className="actions">
+        <button type="button" className="button" autoFocus disabled={!!busy} onClick={() => setAsking(false)}>
+          Keep running
+        </button>
+        <button
+          type="button"
+          className="button primary"
+          data-testid="quit-confirm"
+          aria-describedby={id}
+          disabled={!!busy}
+          onClick={() => void run('quit', () => call<{ stopping: true }>('quit', { confirmed: true }))}
+        >
+          {busy ? <Spinner /> : <Power size={16} aria-hidden="true" />}
+          Quit AgySwarm
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function Health({ profiles, demo, desktop }: { profiles: Profile[]; demo: boolean; desktop: boolean }) {
   const [report, setReport] = useState<Report>()
   const { busy, error, run } = useAction()
   const check = useCallback(
@@ -103,7 +157,7 @@ function Health({ profiles, demo }: { profiles: Profile[]; demo: boolean }) {
 
   const loading = !!busy || (!report && !error)
   const checks = report?.checks ?? []
-  const problems = checks.filter((tool) => !tool.ok && need(tool, checks, profiles).required).length
+  const problems = checks.filter((tool) => !tool.ok && need(tool, profiles).required).length
   const sample = demo || !!report?.demo
 
   return (
@@ -115,8 +169,9 @@ function Health({ profiles, demo }: { profiles: Profile[]; demo: boolean }) {
             <ToolRow
               key={tool.id}
               tool={tool}
-              {...need(tool, checks, profiles)}
+              {...need(tool, profiles)}
               demo={sample}
+              desktop={desktop}
               installSupported={report.installSupported}
               onInstalled={check}
             />
@@ -157,6 +212,7 @@ function ToolRow(props: {
   required: boolean
   why: string
   demo: boolean
+  desktop: boolean
   installSupported: boolean
   onInstalled: () => Promise<void>
 }) {
@@ -185,12 +241,12 @@ function ToolRow(props: {
         <p className="health-detail">{tool.detail}</p>
         {!tool.ok && !done && (
           <p className="health-advice">
-            {why} {tool.hint || fallback[tool.id]}
+            {why} {required && (tool.hint || fallback[tool.id])}
           </p>
         )}
         {done && (
           <p className="health-done" ref={message} tabIndex={-1}>
-            {done}
+            {restart && props.desktop ? RESTART_DESKTOP : done}
           </p>
         )}
         {tool.id === 'agy' && (!tool.ok || tool.terminalOnly) && !restart && (

@@ -27,7 +27,7 @@ import { Thread } from './thread.js'
 import { Dialog, Mark, Spinner } from './ui.js'
 
 type View = 'board' | 'thread'
-type Modal = { kind: 'task' } | { kind: 'project' } | { kind: 'account'; profile?: Profile }
+type Modal = { kind: 'task' } | { kind: 'project' } | { kind: 'account'; profile?: Profile; local?: boolean }
 
 const views = [
   { id: 'board', label: 'Board', icon: SquareKanban },
@@ -62,12 +62,24 @@ const Brand = () => (
 
 export function App() {
   const { state, link, notice } = useSwarm()
+  if (link === 'ended')
+    return (
+      <main className="gate" role="status">
+        <Mark size={44} />
+        <h1>AgySwarm has quit</h1>
+        <p>Open the AgySwarm app to start again. You can close this tab.</p>
+      </main>
+    )
   if (link === 'denied')
     return (
       <main className="gate">
         <Mark size={44} />
         <h1>This session has ended</h1>
-        <p>Open AgySwarm again from your terminal.</p>
+        <p>
+          {state?.desktop
+            ? 'Open the AgySwarm app again.'
+            : 'Open the AgySwarm app again, or start it from your terminal.'}
+        </p>
       </main>
     )
   if (!state)
@@ -79,7 +91,7 @@ export function App() {
         <h1>{link === 'connecting' ? 'Connecting' : 'AgySwarm isn’t running'}</h1>
         {link === 'offline' && (
           <>
-            <p>Start it from your terminal, then retry.</p>
+            <p>Open the AgySwarm app, or start it from your terminal, then retry.</p>
             <button type="button" className="button primary big" onClick={() => void sync(true)}>
               Retry
             </button>
@@ -187,7 +199,10 @@ function Workspace({ state, offline }: { state: State; offline: boolean }) {
   const banner = offline && (
     <div className="offline" role="alert">
       <WifiOff size={16} aria-hidden="true" />
-      <span>Connection lost. This is the last update.</span>
+      <span>
+        Connection lost. This is the last update.
+        {state.desktop && ' If AgySwarm closed, open the app again.'}
+      </span>
       <button type="button" className="text-button" onClick={() => void sync(true)}>
         Retry
       </button>
@@ -253,7 +268,12 @@ function Workspace({ state, offline }: { state: State; offline: boolean }) {
             />
           ))}
         </ul>
-        <SystemCheck className="health-row" profiles={state.profiles} demo={state.demo} />
+        <SystemCheck
+          className="health-row"
+          profiles={state.profiles}
+          demo={state.demo}
+          desktop={state.desktop}
+        />
         <footer>
           <span className={'link' + (offline ? ' lost' : '')}>
             <i aria-hidden="true" />
@@ -338,7 +358,8 @@ function Workspace({ state, offline }: { state: State; offline: boolean }) {
           project={project}
           focus={focus}
           onFocus={open}
-          onAddAccount={() => setModal({ kind: 'account' })}
+          onAddPrivate={() => setModal({ kind: 'account' })}
+          onAddLocal={() => setModal({ kind: 'account', local: true })}
           onEdit={(profile) => setModal({ kind: 'account', profile })}
           onClose={close}
         />
@@ -409,6 +430,7 @@ function Workspace({ state, offline }: { state: State; offline: boolean }) {
           <AccountForm
             profiles={state.profiles}
             profile={modal.profile}
+            local={modal.local}
             demo={state.demo}
             onDone={(profile) => {
               setModal(undefined)

@@ -6,6 +6,7 @@ import { resolve } from 'node:path'
 import { dataDir, load, lock, profileDir } from './storage.js'
 import { Engine } from './engine.js'
 import { serve } from './server.js'
+import { desktopError, desktopLock, listenForReopen } from './desktop.js'
 import { publishLink } from './links.js'
 import { manualLogin } from './signin.js'
 import { login } from './agy.js'
@@ -17,6 +18,7 @@ const usage = `AgySwarm · Antigravity development board
 
   agyswarm [folder] [--port 0] [--no-open]
   agyswarm --demo               Offline, simulated workspace
+  agyswarm --desktop            Open or reopen the desktop dashboard
   agyswarm doctor               Check Git, Antigravity and Docker
   agyswarm install-cli          Install Antigravity for AgySwarm only
   agyswarm login <session-id>   Sign in through the official CLI
@@ -30,6 +32,7 @@ async function main() {
     options: {
       help: { type: 'boolean', short: 'h' },
       demo: { type: 'boolean' },
+      desktop: { type: 'boolean' },
       'no-open': { type: 'boolean' },
       manual: { type: 'boolean' },
       notify: { type: 'string' },
@@ -49,6 +52,7 @@ async function main() {
   if (positionals[0] === 'login') {
     const p = load(root).profiles.find((p) => p.id === positionals[1])
     if (!p) throw new Error('Unknown session. Create a session in the app first.')
+    if (p.runner === 'private') throw new Error('Open this private worker in AgySwarm to sign in.')
     const home = profileDir(root, p.id),
       release = lock(home, 'agent')
     try {
@@ -84,31 +88,58 @@ async function main() {
     (values.demo && positionals.length)
   )
     throw new Error(usage)
-  const release = values.demo ? () => {} : lock(root)
+  const desktop = values.desktop === true
+  const open = !values['no-open']
+  const release = values.demo ? () => {} : desktop ? await desktopLock(root, open) : lock(root)
+  if (!release) return
   process.once('exit', release)
   const engine = new Engine(root, values.demo ? sampleState() : load(root))
   if (positionals[0]) await engine.action('project', { root: resolve(positionals[0]) })
-  const app = await serve(engine, port)
-  console.log(
-    'AgySwarm' +
-      (values.demo ? ' · simulated demo' : '') +
-      '\nOpen this private link on this computer\n' +
-      app.url +
-      '\nPress Ctrl+C to stop.',
-  )
+  const app = await serve(engine, port, desktop ? stop : undefined)
+  if (!desktop || !open)
+    console.log(
+      'AgySwarm' +
+        (values.demo ? ' · simulated demo' : '') +
+        '\nOpen this private link on this computer\n' +
+        app.url +
+        '\nPress Ctrl+C to stop.',
+    )
   let stopping = false
+  let stopReopen: (() => void) | undefined
   async function stop() {
     if (stopping) return
     stopping = true
+    stopReopen?.()
     await app.close()
     process.exitCode = 0
   }
+  const show = () => {
+    void openBrowser(app.url).catch(() => {
+      if (stopping) return
+      if (desktop) {
+        desktopError('Could not open the dashboard. Check your default browser and reopen AgySwarm.')
+      } else console.log('Open the link above in your browser.')
+    })
+  }
+  if (desktop && !values.demo) {
+    try {
+      stopReopen = await listenForReopen(root, show)
+    } catch (error) {
+      await stop()
+      throw error
+    }
+  }
   process.on('SIGINT', stop)
   process.on('SIGTERM', stop)
-  if (!values['no-open'])
-    await openBrowser(app.url).catch(() => console.log('Open the link above in your browser.'))
+  if (open) show()
 }
 main().catch((e) => {
-  console.error('AgySwarm: ' + e.message)
+  if (process.argv.includes('--desktop') && !process.argv.includes('--no-open'))
+    desktopError(
+      e.message?.startsWith('AgySwarm is already running')
+        ? e.message
+        : 'AgySwarm could not start. Run the command-line launcher to see the error.',
+    )
+  else console.error('AgySwarm: ' + e.message)
   process.exitCode = 1
 })

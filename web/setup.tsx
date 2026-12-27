@@ -74,9 +74,15 @@ export function Setup(props: {
   onEnter: (view: 'board' | 'thread') => void
 }) {
   const { state, project, onProject, onEnter } = props
-  const [addingLocal, setAddingLocal] = useState(false)
+  const [adding, setAdding] = useState<'native' | 'private'>()
+  const [selected, setSelected] = useState<string>()
   const local = state.profiles.find((profile) => profile.runner === 'native')
-  const account = addingLocal ? undefined : (state.profiles.find(isReady) ?? local ?? state.profiles[0])
+  const account = adding
+    ? undefined
+    : (state.profiles.find((p) => p.id === selected) ??
+      state.profiles.find(isReady) ??
+      local ??
+      state.profiles[0])
   const connected = !!account && isReady(account)
   const connectedId = useId()
   return (
@@ -125,8 +131,13 @@ export function Setup(props: {
                   key={account.id}
                   profile={account}
                   demo={state.demo}
-                  onLocal={!local ? () => setAddingLocal(true) : undefined}
+                  onLocal={!local ? () => setAdding('native') : undefined}
                 />
+                {account.runner === 'docker' && (
+                  <button type="button" className="text-button" onClick={() => setAdding('private')}>
+                    Add an account without Docker
+                  </button>
+                )}
                 <div className="setup-skip">
                   <span>Not ready to sign in?</span>
                   <button type="button" className="text-button" onClick={() => onEnter('board')}>
@@ -139,18 +150,27 @@ export function Setup(props: {
                 <AccountForm
                   profiles={state.profiles}
                   demo={state.demo}
-                  onDone={() => setAddingLocal(false)}
+                  local={adding === 'native'}
+                  onDone={(profile) => {
+                    setSelected(profile.id)
+                    setAdding(undefined)
+                  }}
                 />
-                {addingLocal && (
-                  <button type="button" className="text-button" onClick={() => setAddingLocal(false)}>
-                    Back to separate worker
+                {adding && (
+                  <button type="button" className="text-button" onClick={() => setAdding(undefined)}>
+                    Back to sign-in
                   </button>
                 )}
               </>
             )}
           </Step>
         </ol>
-        <SystemCheck className="text-button" profiles={state.profiles} demo={state.demo} />
+        <SystemCheck
+          className="text-button"
+          profiles={state.profiles}
+          demo={state.demo}
+          desktop={state.desktop}
+        />
       </div>
     </main>
   )

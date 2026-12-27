@@ -11,9 +11,10 @@ import { pipeline } from 'node:stream/promises'
 import { dockerStatus } from './docker-health.js'
 import { agyBin } from './agy.js'
 const exec = promisify(execFile)
-const version = '1.6.4'
-const source = 'https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.4-4620199824064512/'
-const binaries: Record<string, [string, string]> = {
+export const version = '1.6.4'
+export const source =
+  'https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.4-4620199824064512/'
+export const binaries: Record<string, [string, string]> = {
   'linux-x64': [
     'linux-x64/cli_linux_x64.tar.gz',
     'ec5844c3130cd78b9ccdb10ec9bf6f6ec960933b4cc3efe7c23c6a80b4635591d2a4b3cc9d8e25c5afe0b60adddca3452cbea67112bade42f09240ad5e1d3272',

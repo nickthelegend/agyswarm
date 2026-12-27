@@ -25,7 +25,7 @@ const mime: Record<string, string> = {
   '.woff2': 'font/woff2',
   '.svg': 'image/svg+xml',
 }
-export async function serve(engine: Engine, port = 0) {
+export async function serve(engine: Engine, port = 0, quit?: () => void) {
   const key = randomBytes(32).toString('hex')
   let host = ''
   const server = createServer(async (req, res) => {
@@ -45,11 +45,20 @@ export async function serve(engine: Engine, port = 0) {
     const route = req.url?.split('?')[0] ?? ''
     if (route.startsWith('/api/')) {
       if (req.headers.authorization !== 'Bearer ' + key)
-        return json(401, { error: 'Reopen the link in your AgySwarm terminal.' })
+        return json(401, { error: 'Reopen AgySwarm to get a fresh private link.' })
       try {
-        if (route === '/api/state' && req.method === 'GET') return json(200, engine.state)
+        if (route === '/api/state' && req.method === 'GET')
+          return json(200, { ...engine.state, desktop: quit ? true : undefined })
         if (req.method !== 'POST') return json(405, { error: 'Expected a POST request.' })
-        const value = await engine.action(route.slice(5), await payload(req))
+        const data = await payload(req)
+        if (route === '/api/quit') {
+          if (!quit) return json(403, { error: 'Only desktop launches can quit from the board.' })
+          if (data.confirmed !== true) return json(400, { error: 'Confirm quitting AgySwarm.' })
+          res.setHeader('Connection', 'close')
+          res.once('finish', quit)
+          return json(200, { stopping: true })
+        }
+        const value = await engine.action(route.slice(5), data)
         return json(200, value ?? {})
       } catch (e) {
         return json(400, { error: e instanceof Error ? e.message : 'Action failed.' })

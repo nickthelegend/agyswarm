@@ -53,12 +53,13 @@ try {
     $listener.Stop()
     $env:AGYSWARM_HOME = Join-Path $temp 'Fresh launch'
     $lock = Join-Path $env:AGYSWARM_HOME 'server.lock'
+    $reopen = Join-Path $env:AGYSWARM_HOME 'desktop.pipe'
     $launcher = Start-Process -FilePath (Join-Path $install 'AgySwarm.exe') -ArgumentList "--no-open --port $port" -PassThru
     try {
         if (-not $launcher.WaitForExit(15000) -or $launcher.ExitCode -ne 0) { throw 'EXE failed to start.' }
         $ready = $false
         for ($i = 0; $i -lt 40; $i++) {
-            if (Test-Path $lock) {
+            if ((Test-Path $lock) -and (Test-Path $reopen)) {
                 try {
                     $page = Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -NoProxy -TimeoutSec 3
                     if ($page.StatusCode -eq 200 -and $page.Content -match 'AgySwarm') { $ready = $true; break }

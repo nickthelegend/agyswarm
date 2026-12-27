@@ -1,0 +1,391 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Download, ExternalLink, LogIn, Power, RefreshCw } from 'lucide-react'
+import type { Profile } from '../src/model.js'
+import { call, notify, useAction } from './api.js'
+import { BrowserLink, LINK_LIMIT, LINK_POLL, isGoogleLink } from './browser-link.js'
+import { isReady } from './lib.js'
+import { Problem, Spinner } from './ui.js'
+
+type Platform = 'win32' | 'darwin' | 'linux'
+type PrivateStatus = { platform: Platform; ready: boolean; error?: string }
+type PrivateLink = { waiting: boolean; checked?: boolean; url?: string; error?: string }
+
+/* Setup outlives the panel, so closing and reopening it never starts a second one.
+   It has no time limit: a first download can take minutes. */
+const setups = new Map<string, Promise<PrivateStatus>>()
+function setUp(id: string): Promise<PrivateStatus> {
+  let work = setups.get(id)
+  if (!work) {
+    work = call<PrivateStatus>('private-setup', { id, confirmed: true }).finally(() => setups.delete(id))
+    setups.set(id, work)
+  }
+  return work
+}
+
+/** Exactly what pressing Set up agrees to, and what has to be there first. */
+const plans: Record<Platform, { steps: string[]; needs: string; link?: { label: string; href: string } }> = {
+  win32: {
+    steps: [
+      'Downloads and verifies Google’s Antigravity CLI for Linux.',
+      'Installs missing packages in WSL Ubuntu, including GNOME Keyring, D-Bus, Git and basic utilities.',
+    ],
+    needs: 'Needs WSL with a distribution named Ubuntu.',
+    link: { label: 'Get WSL', href: 'https://learn.microsoft.com/windows/wsl/install' },
+  },
+  darwin: {
+    steps: [
+      'Creates or starts a dedicated Ubuntu guest in Lima. It can read and change AgySwarm’s worker profiles folder.',
+      'Downloads and verifies Google’s Antigravity CLI for Linux.',
+      'Installs missing packages there, including GNOME Keyring, D-Bus, Git and basic utilities.',
+    ],
+    needs: 'Requires Lima 2 or later.',
+    link: { label: 'Get Lima', href: 'https://lima-vm.io/docs/installation/' },
+  },
+  linux: {
+    steps: ['Downloads and verifies Google’s Antigravity CLI. Nothing else is installed.'],
+    needs: 'Needs GNOME Keyring, D-Bus and Git already installed on this computer.',
+  },
+}
+
+/** A separate Google account: set up once, then sign in through any browser on this computer. */
+export function PrivateConnect({
+  profile,
+  demo,
+  onLocal,
+}: {
+  profile: Profile
+  demo: boolean
+  onLocal?: () => void
+}) {
+  const { id } = profile
+  const signedIn = isReady(profile)
+  // A catalog refresh can fail while the session and keyring are still live.
+  const connected = !!profile.checkedAt
+  const [status, setStatus] = useState<PrivateStatus>()
+  const [polling, setPolling] = useState(false)
+  const [url, setUrl] = useState('')
+  const [offered, setOffered] = useState(false)
+  const [linkError, setLinkError] = useState('')
+  const [leaving, setLeaving] = useState(false)
+  const attempt = useRef(0)
+  const alive = useRef(true)
+  // Separate, so a slow setup check never blocks cancelling a sign-in.
+  const { busy: preparing, error: setupError, run: prepare } = useAction()
+  const { busy, error, run } = useAction()
+
+  const inspect = useCallback(
+    () => prepare('status', async () => setStatus(await call<PrivateStatus>('private-status', { id }))),
+    [prepare, id],
+  )
+  const begin = useCallback(
+    () =>
+      prepare('setup', async () => {
+        const result = await setUp(id)
+        if (alive.current) setStatus(result)
+        else
+          notify(
+            result.ready
+              ? 'Worker is set up. Open it to sign in.'
+              : result.error || 'Worker setup didn’t finish. Open the worker to retry.',
+          )
+      }),
+    [prepare, id],
+  )
+
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
+  useEffect(() => {
+    if (demo) return
+    void (setups.has(id) ? begin() : inspect())
+  }, [demo, id, begin, inspect])
+
+  // Pick up a sign-in that was already waiting, unless a newer one starts first.
+  useEffect(() => {
+    if (demo) return
+    let stopped = false
+    const seen = attempt.current
+    call<PrivateLink>('login-link', { id })
+      .then((link) => {
+        if (!stopped && attempt.current === seen && link.waiting) setPolling(true)
+      })
+      .catch(() => undefined)
+    return () => {
+      stopped = true
+    }
+  }, [id, demo])
+
+  const reset = useCallback(() => {
+    attempt.current++
+    setPolling(false)
+    setUrl('')
+    setOffered(false)
+    setLinkError('')
+    setLeaving(false)
+  }, [])
+  const refresh = useCallback(
+    () =>
+      run('refresh', async () => {
+        setLinkError('')
+        const checked = await call<Profile>('refresh', { id })
+        if (!isReady(checked)) setLinkError(checked.error || 'Sign-in isn’t finished yet. Try again.')
+      }),
+    [run, id],
+  )
+  const login = () =>
+    void run('login', async () => {
+      reset()
+      try {
+        await call('login', { id })
+        setPolling(true)
+      } catch (cause) {
+        // Linux may have stopped since the last look.
+        void inspect()
+        throw cause
+      }
+    })
+  const cancel = () =>
+    void run('cancel', async () => {
+      // Stop first, so a cancelled sign-in is never read as a finished one.
+      setPolling(false)
+      try {
+        await call('cancel-login', { id })
+        reset()
+      } catch (cause) {
+        setPolling(true)
+        throw cause
+      }
+    })
+  const disconnect = () =>
+    void run('stop', async () => {
+      await call('stop', { id })
+      reset()
+    })
+
+  useEffect(() => {
+    if (!polling) return
+    let stopped = false
+    let failures = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = Date.now() + LINK_LIMIT
+    const stop = (message = '') => {
+      stopped = true
+      setPolling(false)
+      setUrl('')
+      setOffered(false)
+      setLinkError(message)
+    }
+    // Giving up here must also end the CLI's own wait, or a retry would meet the old one.
+    const abandon = (message: string) => {
+      stop(message)
+      void call('cancel-login', { id }).catch(() => undefined)
+    }
+    // Each request waits for the last, so a slow server is never flooded.
+    const poll = async () => {
+      try {
+        const link = await call<PrivateLink>('login-link', { id })
+        if (stopped) return
+        failures = 0
+        if (link.error) return stop(link.error)
+        if (!link.waiting) {
+          stop()
+          if (!link.checked) void refresh()
+          return
+        }
+        if (link.url && !isGoogleLink(link.url)) return abandon('That wasn’t a Google link. Try again.')
+        setUrl(link.url ?? '')
+        if (link.url) setOffered(true)
+      } catch (cause) {
+        if (stopped) return
+        if (++failures >= 3)
+          return stop(cause instanceof Error ? cause.message : 'Couldn’t check on sign-in. Try again.')
+      }
+      if (Date.now() >= deadline) return abandon('Sign-in took too long. Try again.')
+      timer = setTimeout(() => void poll(), LINK_POLL)
+    }
+    void poll()
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+    }
+  }, [polling, id, refresh])
+
+  if (demo)
+    return (
+      <div className="connect">
+        <div className="actions">
+          <button type="button" className="button" disabled>
+            <LogIn size={16} aria-hidden="true" />
+            Sign in with Google
+          </button>
+        </div>
+        <p className="quiet">Sign-in is off in the demo.</p>
+      </div>
+    )
+
+  if (polling || busy === 'cancel')
+    return (
+      <div className="connect">
+        <Problem>{error}</Problem>
+        <div className="browser-link">
+          <p className="link-wait" role="status">
+            <Spinner />
+            {url ? 'Waiting for Google' : offered ? 'Checking sign-in' : 'Getting your sign-in link'}
+          </p>
+          {url && <BrowserLink key={url} url={url} automatic />}
+          <button type="button" className="button" disabled={!!busy} onClick={cancel}>
+            {busy === 'cancel' && <Spinner />}
+            Cancel sign-in
+          </button>
+        </div>
+      </div>
+    )
+
+  const signInProblem = error || linkError
+
+  if (preparing === 'setup')
+    return (
+      <div className="connect">
+        <div className="browser-link">
+          <p className="link-wait" role="status">
+            <Spinner />
+            Setting up this worker
+          </p>
+          <p className="quiet">This can take several minutes. Keep AgySwarm running.</p>
+        </div>
+      </div>
+    )
+
+  if (status && !status.ready) {
+    const plan = plans[status.platform]
+    return (
+      <div className="connect">
+        <Problem>{signInProblem}</Problem>
+        <div className="browser-link">
+          <p>
+            <b className="setup-title">Set up this worker</b>
+          </p>
+          <Problem>
+            {setupError || (status.error?.startsWith('Run private worker setup') ? '' : status.error)}
+          </Problem>
+          <ul className="setup-plan">
+            {plan.steps.map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ul>
+          <p>{plan.needs} This can take several minutes.</p>
+          <p className="warn">Linux keeps accounts apart. It isn’t a security sandbox.</p>
+          <div className="actions">
+            <button
+              type="button"
+              className="button primary"
+              disabled={!!preparing}
+              onClick={() => void begin()}
+            >
+              <Download size={16} aria-hidden="true" />
+              Set up
+            </button>
+            <button type="button" className="button" disabled={!!preparing} onClick={() => void inspect()}>
+              {preparing ? <Spinner /> : <RefreshCw size={16} aria-hidden="true" />}
+              Retry
+            </button>
+            {plan.link && (
+              <a className="button" href={plan.link.href} target="_blank" rel="noopener noreferrer">
+                <ExternalLink size={16} aria-hidden="true" />
+                {plan.link.label}
+              </a>
+            )}
+          </div>
+          {onLocal && (
+            <button type="button" className="text-button" onClick={onLocal}>
+              Use this computer instead
+            </button>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  // A signed-in worker stays usable while its setup is being checked.
+  if (!status && !signedIn)
+    return (
+      <div className="connect">
+        <Problem>{setupError}</Problem>
+        {setupError && !preparing ? (
+          <div className="actions">
+            <button type="button" className="button primary" onClick={() => void inspect()}>
+              <RefreshCw size={16} aria-hidden="true" />
+              Retry
+            </button>
+          </div>
+        ) : (
+          <p className="link-wait" role="status">
+            <Spinner />
+            Checking this worker’s setup
+          </p>
+        )}
+      </div>
+    )
+
+  if (connected && leaving)
+    return (
+      <div className="connect">
+        <div className="confirm" role="group" aria-label={'Disconnect ' + profile.name}>
+          <p>Disconnect this worker? Its sign-in ends, and you’ll need to sign in again to use it.</p>
+          <Problem>{error}</Problem>
+          <div className="actions">
+            <button
+              type="button"
+              className="button"
+              autoFocus
+              disabled={!!busy}
+              onClick={() => setLeaving(false)}
+            >
+              Stay signed in
+            </button>
+            <button type="button" className="button primary" disabled={!!busy} onClick={disconnect}>
+              {busy === 'stop' ? <Spinner /> : <Power size={16} aria-hidden="true" />}
+              Disconnect
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+
+  return (
+    <div className="connect">
+      <div className="actions">
+        {!connected && (
+          <button type="button" className="button primary" disabled={!!busy} onClick={login}>
+            {busy === 'login' ? <Spinner /> : <LogIn size={16} aria-hidden="true" />}
+            Sign in with Google
+          </button>
+        )}
+        {(signedIn || profile.error || linkError || busy === 'refresh') && (
+          <button type="button" className="button" disabled={!!busy} onClick={() => void refresh()}>
+            {busy === 'refresh' ? <Spinner /> : <RefreshCw size={16} aria-hidden="true" />}
+            {connected ? 'Refresh' : 'Check sign-in'}
+          </button>
+        )}
+        {connected && (
+          <button type="button" className="button" disabled={!!busy} onClick={() => setLeaving(true)}>
+            <Power size={16} aria-hidden="true" />
+            Disconnect
+          </button>
+        )}
+      </div>
+      <p className="sr" role="status">
+        {busy === 'refresh' ? 'Checking sign-in' : ''}
+      </p>
+      <Problem>{signInProblem || (busy ? '' : profile.error) || setupError}</Problem>
+      <p className="quiet">
+        {connected
+          ? 'Signed in until you disconnect or quit AgySwarm.'
+          : 'Use this worker’s own Google account. You’ll sign in again after AgySwarm quits.'}
+      </p>
+    </div>
+  )
+}

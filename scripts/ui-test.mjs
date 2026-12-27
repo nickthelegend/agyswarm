@@ -71,7 +71,7 @@ async function mockLogin(page, engine, mode) {
       refresh(profile)
       return route.fulfill({ json: { mode, waiting: false, checked: true } })
     }
-    const url = waiting && mode === 'manual' ? googleLink : undefined
+    const url = waiting && (mode === 'manual' || profile.runner === 'private') ? googleLink : undefined
     return route.fulfill({ json: { waiting, mode: waiting ? mode : undefined, url } })
   })
   await page.route('**/api/cancel-login', (route) => {
@@ -125,7 +125,8 @@ async function mockDocker(page, engine) {
 async function addDockerWorker(page, button, engine) {
   const finishLogin = await mockLogin(page, engine, 'manual')
   await page.getByLabel('Worker name').fill('Isolated')
-  await page.getByText('Separate worker', { exact: true }).click()
+  await button('Show Docker option').click()
+  await page.getByRole('radio', { name: /^Docker/ }).click()
   await button('Add worker account').click()
   await button('Start Docker Desktop').waitFor()
   await page.getByText('Docker Desktop Linux engine is offline', { exact: true }).waitFor()
@@ -137,7 +138,7 @@ async function addDockerWorker(page, button, engine) {
 
 async function visit(width, data, scenario) {
   const engine = new Engine(join(tmp, 'settings'), data, fixture)
-  const app = await serve(engine)
+  const app = await serve(engine, 0, data.desktop ? () => {} : undefined)
   const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: 'reduce' })
   page.setDefaultTimeout(9000)
   page.on('pageerror', (e) => errors.push(e.message))
@@ -165,6 +166,66 @@ async function visit(width, data, scenario) {
 }
 try {
   for (const width of [390, 1440]) {
+    await visit(width, { ...emptyState(), desktop: true }, async ({ page, button, capture, engine }) => {
+      let provisioned = false
+      let dockerCalls = 0
+      page.on('request', (request) => {
+        if (/\/api\/(docker-status|start-docker)$/.test(request.url())) dockerCalls++
+      })
+      const platform = width === 390 ? 'darwin' : 'win32'
+      await page.route('**/api/private-status', (route) =>
+        route.fulfill({
+          json: {
+            platform,
+            ready: provisioned,
+            ...(!provisioned && { error: 'Set up private workers to continue.' }),
+          },
+        }),
+      )
+      await page.route('**/api/private-setup', (route) => {
+        assert.deepEqual(route.request().postDataJSON(), { id: engine.state.profiles[0].id, confirmed: true })
+        provisioned = true
+        return route.fulfill({ json: { ready: true, platform } })
+      })
+      const finish = await mockLogin(page, engine, 'browser')
+      await page.getByLabel('Or enter its full path').fill(repo)
+      await button('Open').click()
+      await page.getByLabel('Worker name').fill('Aurora')
+      await page.getByRole('radio', { name: /^Separate Google account/ }).check()
+      await capture('private-choice')
+      await button('Add worker account').click()
+      await button('Set up').waitFor()
+      assert.equal(engine.state.profiles[0].runner, 'private')
+      assert.equal(provisioned, false)
+      await capture('private-setup')
+      await button('Set up').click()
+      await button('Sign in with Google').click()
+      const open = page.getByRole('link', { name: 'Open Google sign-in' })
+      await open.waitFor()
+      assert.equal(await open.getAttribute('href'), googleLink)
+      await capture('private-link')
+      await page.reload()
+      await open.waitFor()
+      await button('Cancel sign-in').click()
+      await button('Sign in with Google').click()
+      await button('Copy Google link').waitFor()
+      assert.doesNotMatch(await page.locator('body').innerText(), /terminal|paste|PowerShell|Docker/i)
+      finish()
+      await button('Open board').click()
+      await button('Add account').first().click()
+      assert.ok(await page.getByRole('radio', { name: /^Separate Google account/ }).isChecked())
+      assert.equal(dockerCalls, 0)
+      await page.keyboard.press('Escape')
+      if (width === 1440) {
+        await page.route('**/api/doctor', (route) =>
+          route.fulfill({ json: { checks: [], demo: false, installSupported: false } }),
+        )
+        await button('System check').first().click()
+        await button('Quit AgySwarm').click()
+        await page.getByTestId('quit-confirm').click()
+        await page.getByText('AgySwarm has quit', { exact: true }).waitFor()
+      }
+    })
     await visit(width, emptyState(), async ({ page, button, capture, engine }) => {
       await button('Choose folder').waitFor()
       await capture('setup')
@@ -178,7 +239,7 @@ try {
       )
       await button('System check').click()
       await page
-        .getByText(/Start Docker Desktop/)
+        .getByText(/Only needed if you add a Docker worker/)
         .first()
         .waitFor()
       await capture('health')
@@ -327,6 +388,9 @@ try {
       await button('Open').click()
       await addDockerWorker(page, button, engine)
       const saved = structuredClone(engine.state.profiles)
+      await button('Add an account without Docker').click()
+      assert.ok(await page.getByRole('radio', { name: /^Separate Google account/ }).isChecked())
+      await button('Back to sign-in').click()
       await button('Use this computer').click()
       await page.getByLabel('Worker name').waitFor()
       assert.ok(await page.getByRole('radio', { name: /^This computer/ }).isChecked())

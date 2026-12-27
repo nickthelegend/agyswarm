@@ -1,21 +1,12 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import {
-  Box,
-  Check,
-  Copy,
-  ExternalLink,
-  FolderOpen,
-  Globe,
-  LogIn,
-  Monitor,
-  RefreshCw,
-  SquareTerminal,
-} from 'lucide-react'
+import { Box, FolderOpen, Globe, LogIn, Monitor, RefreshCw, SquareTerminal, UserRound } from 'lucide-react'
 import type { Profile, Project } from '../src/model.js'
 import { call, useAction } from './api.js'
+import { BrowserLink, LINK_LIMIT, LINK_POLL, isGoogleLink } from './browser-link.js'
 import { DockerReady } from './docker-ready.js'
 import { isReady } from './lib.js'
+import { PrivateConnect } from './private-connect.js'
 import { CopyLine, ModelField, Problem, Spinner } from './ui.js'
 
 export function ProjectForm({ onDone }: { onDone: (project: Project) => void }) {
@@ -74,16 +65,19 @@ export function AccountForm(props: {
   profiles: Profile[]
   profile?: Profile
   demo: boolean
+  /** Opened from "Use this computer", so that choice is already made. */
+  local?: boolean
   onDone: (profile: Profile) => void
 }) {
-  const { profiles, profile, demo, onDone } = props
+  const { profiles, profile, demo, local, onDone } = props
   const hasNative = profiles.some((item) => item.runner === 'native')
   const [name, setName] = useState(profile?.name ?? '')
   const [plan, setPlan] = useState(profile?.plan ?? '')
   const [model, setModel] = useState(profile?.model ?? '')
   const [runner, setRunner] = useState<Profile['runner']>(
-    profile?.runner ?? (hasNative ? 'docker' : 'native'),
+    profile?.runner ?? (!hasNative && (local || !profiles.length) ? 'native' : 'private'),
   )
+  const [advanced, setAdvanced] = useState(false)
   const { busy, error, run } = useAction()
   const id = useId()
 
@@ -130,15 +124,41 @@ export function AccountForm(props: {
             <input
               type="radio"
               name={id + 'runner'}
-              checked={runner === 'docker'}
-              onChange={() => setRunner('docker')}
+              checked={runner === 'private'}
+              onChange={() => setRunner('private')}
             />
-            <Box size={18} aria-hidden="true" />
+            <UserRound size={18} aria-hidden="true" />
             <span>
-              <b>Separate worker</b>
-              <small>Another Google account, in Docker Desktop</small>
+              <b>Separate Google account</b>
+              <small>Its own sign-in, no Docker</small>
             </span>
           </label>
+          {advanced ? (
+            <label className="choice-wide">
+              <input
+                type="radio"
+                name={id + 'runner'}
+                checked={runner === 'docker'}
+                autoFocus
+                onChange={() => setRunner('docker')}
+              />
+              <Box size={18} aria-hidden="true" />
+              <span>
+                <b>Docker</b>
+                <small>Older option for a separate worker. Needs Docker Desktop.</small>
+              </span>
+            </label>
+          ) : (
+            <button type="button" className="text-button choice-more" onClick={() => setAdvanced(true)}>
+              Show Docker option
+            </button>
+          )}
+          {runner === 'private' && (
+            <p className="quiet choice-wide">
+              Accounts stay apart, but this isn’t a security sandbox. You’ll sign in again after AgySwarm
+              quits.
+            </p>
+          )}
         </fieldset>
       )}
       <div className="field-row">
@@ -190,73 +210,19 @@ export function AccountForm(props: {
   )
 }
 
-const LINK_POLL = 1500
-const LINK_LIMIT = 10 * 60_000
-
-/** The link comes from terminal output, so only a Google address becomes clickable. */
-function isGoogleLink(url: string): boolean {
-  try {
-    const { protocol, hostname } = new URL(url)
-    return protocol === 'https:' && /(^|\.)(google\.com|google)$/.test(hostname)
-  } catch {
-    return false
-  }
-}
-
-/** The one-time sign-in link lives in this component's memory and nowhere else. */
-function BrowserLink({ url }: { url: string }) {
-  const [copy, setCopy] = useState<'done' | 'failed'>()
-  return (
-    <>
-      <div className="actions">
-        <button
-          type="button"
-          className="button primary"
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(url)
-              setCopy('done')
-            } catch {
-              setCopy('failed')
-            }
-          }}
-        >
-          {copy === 'done' ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
-          {copy === 'done' ? 'Link copied' : 'Copy Google link'}
-        </button>
-        <a className="button" href={url} target="_blank" rel="noopener noreferrer">
-          <ExternalLink size={16} aria-hidden="true" />
-          Open Google sign-in
-        </a>
-      </div>
-      <p className="sr" role="status">
-        {copy === 'done' ? 'Link copied' : ''}
-      </p>
-      {copy === 'failed' && (
-        <Problem>Copying is blocked. Right-click Open Google sign-in to copy its link.</Problem>
-      )}
-      <ol className="link-steps">
-        <li>Open the link in your own browser. Never share it.</li>
-        <li>Paste Google’s code only into the official CLI terminal.</li>
-      </ol>
-    </>
-  )
-}
-
 /** Where the person finishes signing in: this browser, a terminal, or a copied link. */
 type LoginMode = 'browser' | 'terminal' | 'manual'
 type LoginLink = { checked?: boolean; waiting: boolean; url?: string; error?: string; mode?: LoginMode }
 
-/** The official CLI owns sign-in. This starts it, waits, then checks the result. */
-export function Connect({
-  profile,
-  demo,
-  onLocal,
-}: {
-  profile: Profile
-  demo: boolean
-  onLocal?: () => void
-}) {
+type ConnectProps = { profile: Profile; demo: boolean; onLocal?: () => void }
+
+/** The official CLI owns sign-in. A worker's runner never changes, so neither does its flow. */
+export function Connect(props: ConnectProps) {
+  return props.profile.runner === 'private' ? <PrivateConnect {...props} /> : <CliConnect {...props} />
+}
+
+/** Native and Docker sign-in. This starts it, waits, then checks the result. */
+function CliConnect({ profile, demo, onLocal }: ConnectProps) {
   const [dockerReady, setDockerReady] = useState(false)
   const [mode, setMode] = useState<LoginMode>()
   const [polling, setPolling] = useState(false)

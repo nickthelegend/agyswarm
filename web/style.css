@@ -1251,6 +1251,13 @@ kbd {
   color: var(--muted);
   font-size: 13px;
 }
+.choice-wide,
+.choice-more {
+  grid-column: 1 / -1;
+}
+.choice-more {
+  justify-self: start;
+}
 .terminal-note {
   display: grid;
   gap: 8px;
@@ -2311,6 +2318,16 @@ a.button {
   padding-left: 20px;
   color: var(--soft);
   list-style: decimal;
+}
+.setup-title {
+  font-weight: 550;
+}
+.setup-plan {
+  display: grid;
+  gap: 4px;
+  padding-left: 18px;
+  color: var(--soft);
+  list-style: disc;
 }
 .terminal-help {
   justify-self: start;

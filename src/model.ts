@@ -4,7 +4,7 @@ export type Profile = {
   paused?: boolean
   id: string
   name: string
-  runner: 'native' | 'docker'
+  runner: 'native' | 'private' | 'docker'
   model: string
   models: string[]
   plan: string
@@ -68,6 +68,7 @@ export type Message = {
   task?: string
 }
 export type State = {
+  desktop?: boolean
   threads?: { id: string; project: string; title: string }[]
   messages: Message[]
   profiles: Profile[]

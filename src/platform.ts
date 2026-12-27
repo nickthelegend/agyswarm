@@ -107,7 +107,15 @@ export async function loginTerminal(id: string, root: string, pipe?: string, man
   }
 }
 
-export async function openBrowser(url: string) {
-  if (os === 'win32') await exec('rundll32.exe', ['url.dll,FileProtocolHandler', url], { windowsHide: true })
-  else await exec(os === 'darwin' ? 'open' : 'xdg-open', [url])
+export function openBrowser(url: string) {
+  // Some xdg-open implementations stay alive until the browser exits. Don't
+  // let an external browser hold the desktop server or its lock open on quit.
+  const bin = os === 'win32' ? 'rundll32.exe' : os === 'darwin' ? 'open' : 'xdg-open'
+  const args = os === 'win32' ? ['url.dll,FileProtocolHandler', url] : [url]
+  return new Promise<void>((resolve, reject) => {
+    const child = spawn(bin, args, { windowsHide: true, stdio: 'ignore' })
+    child.once('error', reject)
+    child.once('exit', (code) => (code === 0 ? resolve() : reject(new Error('Could not open the browser.'))))
+    child.unref()
+  })
 }

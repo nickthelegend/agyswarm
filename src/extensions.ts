@@ -1,11 +1,10 @@
 // Keep each profile's MCP configuration inside the official CLI. Never return
 // the command/URL column, config files, or raw tool diagnostics to a client.
 import cp from 'node:child_process'
-import { mkdir } from 'node:fs/promises'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
-import { agyBin, profileEnv, type Runner } from './agy.js'
-import { dockerCommand } from './docker.js'
+import { command, type Runner } from './agy.js'
+import { privateSkills } from './private.js'
 
 export type McpRequest = {
   op: 'add' | 'enable' | 'disable' | 'remove'
@@ -112,8 +111,7 @@ async function scanSkills(base: string, project: boolean): Promise<IndexedSkill[
 async function run(home: string, runner: Runner, flags: string[], scan = false) {
   if (!isAbsolute(home)) throw new Error('Choose a valid session folder.')
   const docker = runner === 'docker'
-  const { bin, args } = docker ? dockerCommand(home, undefined, false) : { bin: agyBin(), args: [] }
-  if (!docker) await mkdir(join(home, 'tmp'), { recursive: true, mode: 0o700 })
+  const { bin, args, ...options } = command(home, runner)
   if (scan) {
     if (!docker) throw new Error('Expected a Docker session.')
     // The script is our own compiled reader. No prompt, path, or user input is
@@ -132,8 +130,7 @@ async function run(home: string, runner: Runner, flags: string[], scan = false) 
       bin,
       [...args, ...flags],
       {
-        cwd: home,
-        env: docker ? undefined : profileEnv(home),
+        ...options,
         timeout: 15_000,
         windowsHide: true,
         maxBuffer: 2 * 1024 * 1024,
@@ -166,15 +163,17 @@ function serversFrom(report: string): Extensions['servers'] {
 export async function listExtensions(home: string, runner: Runner, projectRoot: string): Promise<Extensions> {
   const [project, personal, mcp] = await Promise.allSettled([
     projectRoot && isAbsolute(projectRoot) ? scanSkills(projectRoot, true) : Promise.resolve([]),
-    runner === 'docker'
-      ? run(home, runner, [], true).then((out) => {
-          const rows = JSON.parse(out)
-          if (!Array.isArray(rows)) throw new Error('Unexpected skill listing.')
-          return rows as IndexedSkill[]
-        })
-      : isAbsolute(home)
-        ? scanSkills(home, false)
-        : Promise.resolve([]),
+    runner === 'private'
+      ? privateSkills(home)
+      : runner === 'docker'
+        ? run(home, runner, [], true).then((out) => {
+            const rows = JSON.parse(out)
+            if (!Array.isArray(rows)) throw new Error('Unexpected skill listing.')
+            return rows as IndexedSkill[]
+          })
+        : isAbsolute(home)
+          ? scanSkills(home, false)
+          : Promise.resolve([]),
     run(home, runner, ['mcp', 'list']).then(serversFrom),
   ])
   const rows = [project, personal].flatMap((r) => (r.status === 'fulfilled' ? r.value : []))

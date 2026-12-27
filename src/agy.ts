@@ -7,9 +7,10 @@ import { delimiter, isAbsolute, join, parse } from 'node:path'
 import { createInterface } from 'node:readline'
 import { promisify, stripVTControlCharacters } from 'node:util'
 import { cancelDocker, dockerCommand } from './docker.js'
-import type { Usage as TokenUsage } from './model.js'
+import { privateCommand, cancelPrivate, jobId } from './private.js'
+import type { Profile, Usage as TokenUsage } from './model.js'
 
-export type Runner = 'native' | 'docker'
+export type Runner = Profile['runner']
 export type AgyEvent =
   | { type: 'text'; text: string }
   | { type: 'activity'; text: string }
@@ -55,7 +56,7 @@ export function agyBin(): string {
 }
 
 // Separate config, caches, temp files and conversation history. The OS keyring
-// is still shared within an OS user, so distinct Google logins need Docker.
+// is still shared within an OS user, so only one profile can use this path.
 export function profileEnv(home: string): NodeJS.ProcessEnv {
   if (!isAbsolute(home)) throw new Error('Profile directory must be an absolute path.')
   const tmp = join(home, 'tmp')
@@ -118,7 +119,9 @@ export function profileEnv(home: string): NodeJS.ProcessEnv {
   }
 }
 
-function command(home: string, runner: Runner, cwd?: string, interactive = false) {
+export function command(home: string, runner: Runner, cwd?: string, interactive = false, id?: string) {
+  if (runner === 'private') return privateCommand(home, cwd, id)
+  if (runner !== 'native' && runner !== 'docker') throw new Error('Unsupported worker type.')
   if (runner === 'docker') return { ...dockerCommand(home, cwd, interactive), cwd: home }
   mkdirSync(home, { recursive: true, mode: 0o700 })
   mkdirSync(join(home, 'tmp'), { recursive: true, mode: 0o700 })
@@ -150,11 +153,15 @@ async function report(home: string, runner: Runner, flags: string[]): Promise<st
   } catch (error) {
     const e = error as Error & { stderr?: string; killed?: boolean }
     if (e.killed) throw new Error('Antigravity did not respond in 25 seconds.')
-    throw new Error(diagnostic(e.stderr || e.message) || 'Antigravity command failed.')
+    throw new Error(
+      diagnostic(e.stderr || (runner === 'private' ? 'Check the private Linux session.' : e.message)) ||
+        'Antigravity command failed.',
+    )
   }
 }
 
 export async function login(home: string, runner: Runner = 'native'): Promise<number> {
+  if (runner === 'private') throw new Error('Use AgySwarm to sign in to a private worker.')
   const { bin, args, ...options } = command(home, runner, undefined, true)
   if (runner === 'docker') args.push('login', '--no-browser')
   else if (/^\s*login\s/m.test(await report(home, runner, ['--help']))) args.push('login')
@@ -350,14 +357,15 @@ export class AgyTurn {
   }
 }
 
-async function interrupt(child: ChildProcess, home: string, runner: Runner) {
+async function interrupt(child: ChildProcess, home: string, runner: Runner, id: string) {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return
   const pid = child.pid
-  if (runner === 'docker') {
+  if (runner === 'docker' || runner === 'private') {
     try {
-      await cancelDocker(home)
+      if (runner === 'private') await cancelPrivate(home, id)
+      else await cancelDocker(home)
     } finally {
-      // Give Docker a chance to flush and close its pipes after the supervisor
+      // Give the worker a chance to flush and close its pipes after the supervisor
       // stops the process group. Kill a disconnected client only as a fallback.
       if (child.exitCode === null && child.signalCode === null) {
         const timer = setTimeout(() => child.kill(), 3000)
@@ -405,7 +413,9 @@ export async function runAgy(options: AgyOptions): Promise<void> {
   } = options
   if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
   const instructions = skillInstructions(options.skills)
-  const { bin, args, ...spawnOptions } = command(home, runner, cwd)
+  const id = jobId()
+  const { bin, args, ...spawnOptions } = command(home, runner, cwd, false, id)
+  if (runner === 'private') args.push('--no-server')
   args.push(
     '--input-format',
     'stream-json',
@@ -431,7 +441,7 @@ export async function runAgy(options: AgyOptions): Promise<void> {
   let failure: Error | undefined
   let stopping: Promise<void> | undefined
   const abort = () => {
-    stopping ??= interrupt(child, home, runner).catch((err) => {
+    stopping ??= interrupt(child, home, runner, id).catch((err) => {
       failure = err
     })
   }

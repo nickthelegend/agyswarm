@@ -714,6 +714,7 @@ function FullAccess(props: {
   const { profiles, agents, action, onClose, onAllow } = props
   const chosen = profiles.filter((profile) => agents.includes(profile.id))
   const native = chosen.filter((profile) => profile.runner === 'native')
+  const separate = chosen.filter((profile) => profile.runner === 'private')
   const docker = chosen.filter((profile) => profile.runner === 'docker')
   const list = (items: Profile[]) => items.map((profile) => profile.name).join(', ')
   return (
@@ -726,6 +727,15 @@ function FullAccess(props: {
               <ShieldAlert size={17} aria-hidden="true" />
               <span>
                 <b>{list(native)}</b> can run any command on this computer as you.
+              </span>
+            </li>
+          )}
+          {separate.length > 0 && (
+            <li>
+              <ShieldAlert size={17} aria-hidden="true" />
+              <span>
+                <b>{list(separate)}</b> can run any command in Linux with your permissions, including on files
+                shared from this computer. A separate account isn’t a security sandbox.
               </span>
             </li>
           )}

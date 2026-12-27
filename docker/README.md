@@ -1,6 +1,6 @@
 # Docker sessions
 
-Use one Docker session for each additional Google account you control. The native CLI uses the operating system’s shared keyring, so changing a home directory alone cannot separate sign-ins. [Google documents how this works.](https://antigravity.google/docs/install/?tab=cli)
+Docker is an optional alternative to [private workers](../README.md#private-workers-without-docker). Choose **Show Docker option** when adding an account to use this mode. The native CLI uses the operating system’s shared keyring, so changing a home directory alone cannot separate sign-ins. [Google documents how this works.](https://antigravity.google/docs/install/?tab=cli)
 
 1. Start Docker Desktop in Linux container mode with its local context selected. The first build needs internet access to download Debian packages and Google’s official Antigravity installer.
 2. Add a Docker session in AgySwarm and start sign-in. In the terminal, choose a new passphrase for this profile’s local keyring. Save it in your password manager. You’ll need it again after stopping the container or restarting Docker.

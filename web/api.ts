@@ -28,7 +28,7 @@ function captureKey(): boolean {
   return false
 }
 
-export type Link = 'connecting' | 'live' | 'offline' | 'denied'
+export type Link = 'connecting' | 'live' | 'offline' | 'denied' | 'ended'
 type Snapshot = { state?: State; link: Link; notice?: { id: number; text: string } }
 
 let snapshot: Snapshot = { link: 'connecting' }
@@ -64,8 +64,17 @@ let inflight: Promise<void> | undefined
 let stale = false
 let misses = 0
 let lastBody = ''
+/** Set once the person quits. Nothing polls a server that was asked to stop. */
+let ended = false
+
+function end() {
+  ended = true
+  clearTimeout(timer)
+  update({ link: 'ended', notice: undefined })
+}
 
 async function pull() {
+  if (ended) return
   if (!key) {
     update({ link: 'denied' })
     return
@@ -76,12 +85,14 @@ async function pull() {
       cache: 'no-store',
       signal: AbortSignal.timeout(10_000),
     })
+    if (ended) return
     if (response.status === 401 || response.status === 403) {
       update({ link: 'denied' })
       return
     }
     if (!response.ok) throw new Error('State unavailable')
     const body = await response.text()
+    if (ended) return
     misses = 0
     // Identical polls don't re-render the board.
     if (body !== lastBody) {
@@ -90,6 +101,7 @@ async function pull() {
       update({ state, link: 'live' })
     } else if (snapshot.link !== 'live') update({ link: 'live' })
   } catch {
+    if (ended) return
     misses++
     // One dropped poll is noise. Two is an outage.
     if (misses > 1 || !snapshot.state) update({ link: 'offline' })
@@ -98,6 +110,7 @@ async function pull() {
 
 /** One request at a time. A command that lands mid-poll asks for one more pass. */
 export function sync(fresh = false): Promise<void> {
+  if (ended) return Promise.resolve()
   if (inflight) {
     if (fresh) stale = true
     return inflight
@@ -110,7 +123,7 @@ export function sync(fresh = false): Promise<void> {
     } while (stale)
   })().finally(() => {
     inflight = undefined
-    if (snapshot.link === 'denied') return
+    if (ended || snapshot.link === 'denied') return
     const delay = misses ? Math.min(POLL * 2 ** (misses - 1), 12_000) : document.hidden ? 5000 : POLL
     timer = setTimeout(() => void sync(), delay)
   })
@@ -120,7 +133,10 @@ export function sync(fresh = false): Promise<void> {
 export function start() {
   captureKey()
   addEventListener('hashchange', () => {
-    if (captureKey()) void sync(true)
+    if (!captureKey()) return
+    // A new key means AgySwarm was opened again.
+    ended = false
+    void sync(true)
   })
   addEventListener('online', () => void sync())
   document.addEventListener('visibilitychange', () => {
@@ -139,10 +155,15 @@ export async function call<T>(action: string, body: object = {}): Promise<T> {
     })
   } catch {
     void sync(true)
-    throw new Error('AgySwarm isn’t responding. Check that it’s still running, then try again.')
+    throw new Error(
+      snapshot.state?.desktop
+        ? 'AgySwarm isn’t responding. If it closed, open the AgySwarm app again.'
+        : 'AgySwarm isn’t responding. Check that it’s still running, then try again.',
+    )
   }
   const data: unknown = await response.json().catch(() => null)
-  await sync(true)
+  if (action === 'quit' && response.ok) end()
+  else await sync(true)
   if (!response.ok) {
     const message = data && typeof data === 'object' && 'error' in data ? data.error : undefined
     throw new Error(typeof message === 'string' && message ? message : 'That didn’t work. Try again.')

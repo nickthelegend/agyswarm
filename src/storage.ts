@@ -19,6 +19,11 @@ export function load(root: string): State {
   if (
     state.demo ||
     !Array.isArray(state.profiles) ||
+    state.profiles.some(
+      (p) => !p || !['native', 'private', 'docker'].includes(p.runner) || !/^[a-f0-9]{16}$/.test(p.id),
+    ) ||
+    state.profiles.filter((p) => p.runner === 'native').length > 1 ||
+    new Set(state.profiles.map((p) => p.id)).size !== state.profiles.length ||
     !Array.isArray(state.tasks) ||
     !Array.isArray(state.projects)
   )
