@@ -1,0 +1,705 @@
+import { fileContext, searchFiles } from './context.js'
+import { LoginLinks } from './links.js'
+import { listExtensions, changeMcp, type McpRequest, type Extensions } from './extensions.js'
+import { randomUUID } from 'node:crypto'
+import { basename, isAbsolute, join } from 'node:path'
+import { realpath } from 'node:fs/promises'
+import {
+  field,
+  efforts,
+  proposalFrom,
+  validatePlan,
+  type Project,
+  type State,
+  type Task,
+  type Worker,
+  type Profile,
+} from './model.js'
+import { listModels, readQuota, runAgy, type AgyOptions } from './agy.js'
+import { stopDocker } from './docker.js'
+import {
+  createClone,
+  createWorktree,
+  applyWorktree,
+  diffWorktree,
+  inspectRepo,
+  removeWorktree,
+} from './worktrees.js'
+import { lock, profileDir, save } from './storage.js'
+import { demoModels, sampleDiff, simulate } from './demo.js'
+import { loginTerminal, pickFolder } from './platform.js'
+
+const uid = () => randomUUID().replaceAll('-', '').slice(0, 16)
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
+const last = (t: Task) => t.turns[t.turns.length - 1]
+function byId<T extends { id: string }>(list: T[], id: unknown): T {
+  const found = list.find((p) => p.id === id)
+  if (!found) throw new Error('Item no longer exists. Refresh the workspace.')
+  return found
+}
+const model = (v: unknown) => {
+  const m = field(v, 'model', 150, true)
+  if (m.startsWith('-') || /[\r\n]/.test(m)) throw new Error('Use the model name from agy models.')
+  return m
+}
+
+export class Engine {
+  private active = new Map<string, { controller: AbortController; promise: Promise<void> }>()
+  private links = new LoginLinks()
+  private demoCatalogs = new Map<string, Extensions>()
+  private busy = new Set<string>()
+  private reviewed = new Map<string, string>()
+  private closing = false
+  private timer?: NodeJS.Timeout
+  private saveLater() {
+    this.timer ??= setTimeout(() => {
+      this.timer = undefined
+      this.persist()
+    }, 350)
+  }
+  private persist() {
+    save(this.root, this.state)
+  }
+  private update() {
+    this.persist()
+    this.pump()
+  }
+  constructor(
+    private root: string,
+    readonly state: State,
+    private run = runAgy,
+  ) {
+    if (state.demo) {
+      // Give the initial demo cards time to be inspected, then let them yield
+      // to any real interactions in the simulation.
+      for (const t of state.tasks.filter((t) => t.status === 'running')) {
+        const timer = setTimeout(() => this.finishExample(t), 45000)
+        timer.unref()
+      }
+    } else {
+      // Never replay a billed turn after a daemon restart.
+      for (const t of state.tasks)
+        if (t.status === 'running') {
+          t.status = 'failed'
+          last(t).error = 'Interrupted when AgySwarm stopped. Check the checkout before retrying.'
+          last(t).endedAt = Date.now()
+        }
+      if (state.tasks.some((t) => t.status === 'queued')) state.paused = true
+      this.persist()
+    }
+  }
+  private finishExample(t: Task) {
+    if (this.closing || t.status !== 'running' || this.active.has(t.id)) return
+    t.status = 'review'
+    t.activity = undefined
+    last(t).text = 'Demo task complete. No real files were changed.'
+    last(t).endedAt = Date.now()
+    this.pump()
+  }
+  private profile(id: unknown) {
+    return byId(this.state.profiles, id)
+  }
+  private project(id: unknown) {
+    return byId(this.state.projects, id)
+  }
+  private home(p: Profile) {
+    return profileDir(this.root, p.id)
+  }
+  private working(id: string) {
+    return this.state.tasks.some((t) => t.agent === id && t.status === 'running')
+  }
+  private workers(input: unknown): Worker[] {
+    if (!Array.isArray(input) || !input.length || input.length > 32) throw new Error('Choose 1–32 sessions.')
+    const seen = new Set()
+    return input.map((item) => {
+      const p = this.profile(item?.agent)
+      if (seen.has(p.id)) throw new Error('Each session can be selected once.')
+      if (!p.checkedAt || p.error)
+        throw new Error('Sign in to ' + p.name + ' and refresh its models before starting.')
+      seen.add(p.id)
+      const effort = field(item.effort, 'effort', 10, true)
+      if (!efforts.includes(effort)) throw new Error('Invalid reasoning effort.')
+      return { agent: p.id, model: model(item.model ?? p.model), effort }
+    })
+  }
+  private task(project: string, w: Worker, prompt: string, title: string, mode: Task['mode']): Task {
+    return {
+      id: uid(),
+      project,
+      title: title || prompt.split('\n')[0].slice(0, 90),
+      agent: w.agent,
+      mode,
+      effort: w.effort,
+      createdAt: Date.now(),
+      status: 'queued',
+      dependsOn: [],
+      turns: [{ prompt, model: w.model, text: '' }],
+    }
+  }
+  async action(name: string, data: Record<string, unknown>): Promise<unknown> {
+    if (this.closing) throw new Error('Server is stopping.')
+    const s = this.state
+    if (name === 'pause') {
+      if (typeof data.paused !== 'boolean') throw new Error('Expected a pause setting.')
+      s.paused = data.paused
+      this.update()
+      return {}
+    }
+    if (name === 'pick') return { root: s.demo ? '~/Projects/example' : await pickFolder() }
+    if (name === 'project') {
+      let root = field(data.root, 'project folder', 4000)
+      if (!s.demo) {
+        if (!isAbsolute(root)) throw new Error('Enter an absolute path to a local repository.')
+        root = await realpath(root)
+      }
+      const info = s.demo ? { branch: 'main', base: 'example', dirty: false } : await inspectRepo(root)
+      const project = s.projects.find((p) => p.root === root)
+      if (project) {
+        Object.assign(project, info)
+        this.persist()
+        return project
+      }
+      const next: Project = { id: uid(), root, name: basename(root), ...info }
+      s.projects.push(next)
+      this.persist()
+      return next
+    }
+    if (name === 'inspect') {
+      const p = this.project(data.id)
+      if (!s.demo) Object.assign(p, await inspectRepo(p.root))
+      this.persist()
+      return p
+    }
+    if (name === 'profile') {
+      const p = data.id ? this.profile(data.id) : undefined
+      const runner = p?.runner ?? data.runner
+      if (runner !== 'native' && runner !== 'docker') throw new Error('Choose native or Docker.')
+      if (!p && runner === 'native' && s.profiles.some((a) => a.runner === 'native'))
+        throw new Error(
+          'The OS keyring supports one native account. Add a Docker session for another sign-in.',
+        )
+      const title = field(data.name ?? p?.name, 'session name', 120)
+      if (s.profiles.some((a) => a !== p && a.name.toLowerCase() === title.toLowerCase()))
+        throw new Error('Choose a unique session name.')
+      const values = {
+        name: title,
+        plan: field(data.plan ?? p?.plan, 'plan', 120, true),
+        model: model(data.model ?? p?.model),
+      }
+      const profile = p
+        ? Object.assign(p, values)
+        : ({
+            id: uid(),
+            ...values,
+            runner,
+            models: s.demo ? demoModels : [],
+            checkedAt: s.demo ? Date.now() : undefined,
+          } as Profile)
+      if (!p) s.profiles.push(profile)
+      this.persist()
+      return profile
+    }
+    if (name === 'thread') {
+      const project = this.project(data.project).id
+      const thread = { id: uid(), project, title: field(data.title, 'thread title', 120) }
+      ;(s.threads ??= []).push(thread)
+      this.persist()
+      return thread
+    }
+    if (name === 'files') {
+      const { root } = this.project(data.project)
+      const query = field(data.query, 'search', 512, true)
+      if (s.demo)
+        return ['src/workspace.ts', 'src/command-menu.tsx', 'README.md'].filter((file) =>
+          file.toLowerCase().includes(query.toLowerCase()),
+        )
+      return searchFiles(root, query)
+    }
+    if (name === 'extensions' || name === 'mcp') {
+      const { root } = this.project(data.project)
+      const p = this.profile(data.id)
+      const { project, id, ...request } = data
+      if (s.demo) {
+        const sample = this.demoCatalogs.get(p.id) ?? {
+          skills: [{ name: 'review', description: 'Review the demo change.', source: 'Project' }],
+          servers: [{ name: 'workspace', enabled: true }],
+        }
+        if (name === 'extensions') return sample
+        const server = field(data.name, 'server name')
+        if (data.op === 'remove' || data.op === 'add')
+          sample.servers = sample.servers.filter((item) => item.name !== server)
+        if (data.op === 'add') sample.servers.push({ name: server, enabled: true })
+        if (data.op === 'enable' || data.op === 'disable')
+          sample.servers = sample.servers.map((item) =>
+            item.name === server ? { ...item, enabled: data.op === 'enable' } : item,
+          )
+        this.demoCatalogs.set(p.id, sample)
+        return {}
+      }
+      if (this.busy.has(p.id) || this.working(p.id)) throw new Error('Wait for this agent to finish.')
+      const release = lock(this.home(p), 'agent')
+      this.busy.add(p.id)
+      try {
+        if (name === 'extensions') return await listExtensions(this.home(p), p.runner, root)
+        await changeMcp(this.home(p), p.runner, request as McpRequest)
+        return {}
+      } finally {
+        release()
+        this.busy.delete(p.id)
+        this.pump()
+      }
+    }
+    if (name === 'login-link') return this.links.status(this.profile(data.id).id)
+    if (['refresh', 'login', 'stop'].includes(name)) {
+      const p = this.profile(data.id)
+      if (s.demo) {
+        if (name === 'refresh') {
+          p.checkedAt = Date.now()
+          p.error = undefined
+        }
+        if (name === 'stop') p.checkedAt = undefined
+        return p
+      }
+      if (this.working(p.id) || this.busy.has(p.id)) throw new Error('Wait for this agent to finish.')
+      if (name === 'login') {
+        this.links.clear(p.id)
+        const pipe = data.manual === true ? await this.links.start(p.id) : undefined
+        try {
+          await loginTerminal(p.id, this.root, pipe)
+        } catch (e) {
+          this.links.clear(p.id)
+          throw e
+        }
+        return {}
+      }
+      const release = lock(this.home(p), 'agent')
+      this.busy.add(p.id)
+      try {
+        if (name === 'stop') {
+          if (p.runner !== 'docker') throw new Error('Only Docker profiles have a container to stop.')
+          await stopDocker(this.home(p))
+          p.checkedAt = undefined
+          p.quota = undefined
+        } else {
+          p.quota = undefined
+          p.quotaError = undefined
+          try {
+            p.models = await listModels(this.home(p), p.runner)
+            p.error = undefined
+            try {
+              p.quota = await readQuota(this.home(p), p.runner)
+            } catch (e) {
+              p.quotaError = message(e)
+            }
+          } catch (e) {
+            p.error = message(e)
+            p.models = []
+          }
+          p.checkedAt = Date.now()
+        }
+        return p
+      } finally {
+        release()
+        this.busy.delete(p.id)
+        this.update()
+      }
+    }
+    if (name === 'launch' || name === 'chat') {
+      const project = this.project(data.project).id
+      const workers = this.workers(data.workers)
+      if (name === 'chat') {
+        const id = uid(),
+          text = field(data.text, 'message', 16000)
+        const thread =
+          data.thread === 'main' || data.thread == null
+            ? 'main'
+            : byId(
+                (s.threads ?? []).filter((item) => item.project === project),
+                data.thread,
+              ).id
+        const access = data.access ?? 'plan'
+        if (access !== 'plan' && access !== 'edit' && access !== 'full')
+          throw new Error('Choose a valid access mode.')
+        if (access === 'full' && data.confirmedFullAccess !== true)
+          throw new Error('Confirm full access for this turn.')
+        const skills = data.skills ?? []
+        if (
+          !Array.isArray(skills) ||
+          skills.length > 5 ||
+          skills.some((n) => typeof n !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$/.test(n))
+        )
+          throw new Error('Choose up to five skill names.')
+        const files = data.files ?? []
+        if (!Array.isArray(files) || files.length > 5 || files.some((f) => typeof f !== 'string'))
+          throw new Error('Choose up to five project files.')
+        if (files.length && !s.demo) await fileContext(this.project(project).root, files)
+        s.messages.push({
+          id,
+          project,
+          thread,
+          sender: 'user',
+          text,
+          time: Date.now(),
+          recipients: workers.map((w) => w.agent),
+        })
+        for (const w of workers) {
+          const t = this.task(
+            project,
+            w,
+            text,
+            access === 'plan' ? 'Shared conversation' : '',
+            access === 'plan' ? 'plan' : 'accept-edits',
+          )
+          Object.assign(t, {
+            message: id,
+            thread,
+            access,
+            skills,
+            files,
+            shareContext: data.shareContext !== false,
+          })
+          s.tasks.push(t)
+          s.messages.push({
+            id: uid(),
+            project,
+            thread,
+            sender: w.agent,
+            task: t.id,
+            text: '',
+            time: Date.now(),
+          })
+        }
+        this.update()
+        return { id }
+      }
+      const strategy = data.strategy ?? 'task'
+      if (
+        !['task', 'plan', 'swarm'].includes(String(strategy)) ||
+        (strategy === 'swarm' ? workers.length < 2 : workers.length !== 1)
+      )
+        throw new Error('Choose one worker for a task, or at least two for a swarm.')
+      const t = this.task(
+        project,
+        workers[0],
+        field(data.prompt, 'goal', 16000),
+        field(data.title, 'title', 120, true),
+        strategy === 'task' ? 'accept-edits' : 'plan',
+      )
+      if (strategy === 'swarm') t.workers = workers
+      s.tasks.push(t)
+      this.update()
+      return t
+    }
+    const t = byId(s.tasks, data.id)
+    if (this.busy.has(t.id)) throw new Error('Wait for the current task operation to finish.')
+    if (name === 'cancel') {
+      if (t.status === 'running' && this.active.has(t.id)) {
+        this.active.get(t.id)!.controller.abort()
+      } else if (t.status === 'queued' || (s.demo && t.status === 'running')) {
+        t.status = 'cancelled'
+        last(t).endedAt = Date.now()
+      } else throw new Error('This task is no longer running.')
+      this.update()
+      return {}
+    }
+    if (name === 'diff') {
+      if (s.demo) return sampleDiff(t)
+      if (!t.tree || t.cleanup) throw new Error('No checkout is available for this task.')
+      const diff = await diffWorktree(t.tree)
+      if (t.status === 'review') this.reviewed.set(t.id, diff.snapshot!)
+      return diff
+    }
+    if (['queued', 'running'].includes(t.status)) throw new Error('Wait for this task to finish.')
+    if (name === 'cleanup' && t.status === 'done' && !t.cleanup && t.tree) {
+      const owners = s.tasks.filter((other) => other.tree?.dir === t.tree!.dir && !other.cleanup)
+      if (owners.at(-1) !== t || owners.some((other) => other.status !== 'done' || this.busy.has(other.id))) {
+        throw new Error('A later turn still uses this checkout. Clean up from its latest completed turn.')
+      }
+      this.busy.add(t.id)
+      try {
+        if (!s.demo) await removeWorktree(t.tree)
+        for (const owner of owners) owner.cleanup = true
+        this.persist()
+        return {}
+      } finally {
+        this.busy.delete(t.id)
+      }
+    }
+    if (t.status === 'done') throw new Error('This task is already closed.')
+    if (name === 'follow') {
+      if (t.access === 'full' && data.confirmedFullAccess !== true)
+        throw new Error('Confirm full access for this turn.')
+      if (t.message && data.prompt) throw new Error('Use the thread for a new message.')
+      if (
+        t.dependsOn.some((id) => {
+          const d = byId(s.tasks, id)
+          return d.status === 'done' && !d.commit
+        })
+      )
+        throw new Error('A dependency closed without merging. Create a new task.')
+      const prompt = field(data.prompt, 'instructions', 16000, true) || last(t).prompt
+      this.reviewed.delete(t.id)
+      t.turns.push({ prompt, model: last(t).model, text: '' })
+      t.status = 'queued'
+      t.proposal = undefined
+      t.planError = undefined
+      t.activity = ''
+    } else if (name === 'finish') {
+      t.status = 'done'
+      const closed = new Set([t.id])
+      for (let n = 0; n < closed.size; n++) {
+        for (const dependent of s.tasks) {
+          if (dependent.status === 'queued' && dependent.dependsOn.some((id) => closed.has(id))) {
+            dependent.status = 'cancelled'
+            last(dependent).error = 'A required task closed without merging.'
+            last(dependent).endedAt = Date.now()
+            closed.add(dependent.id)
+          }
+        }
+      }
+    } else if (name === 'approve' && t.status === 'review' && t.workers && t.proposal) {
+      const parts = validatePlan(data.tasks ?? t.proposal, this.workers(t.workers))
+      const jobs = parts.map((part) => this.task(t.project, part, part.prompt, part.title, 'accept-edits'))
+      const ids = new Map(parts.map((part, i) => [part.id, jobs[i].id]))
+      jobs.forEach((job, i) => {
+        job.dependsOn = parts[i].dependsOn.map((d) => ids.get(d)!)
+      })
+      t.status = 'done'
+      t.proposal = parts
+      s.tasks.push(...jobs)
+    } else if (name === 'apply' && t.status === 'review' && t.mode === 'accept-edits') {
+      this.busy.add(t.id)
+      try {
+        if (!s.demo && !t.tree) throw new Error('No checkout available.')
+        const expected = this.reviewed.get(t.id)
+        if (!s.demo && (!expected || expected !== (await diffWorktree(t.tree!)).snapshot))
+          throw new Error('Open the latest changes before applying this task.')
+        t.commit = s.demo ? 'sample' : await applyWorktree(t.tree!, expected)
+        this.reviewed.delete(t.id)
+        t.status = 'done'
+        const proj = this.project(t.project)
+        if (!s.demo) Object.assign(proj, await inspectRepo(proj.root).catch(() => ({ base: t.commit })))
+      } finally {
+        this.busy.delete(t.id)
+      }
+    } else throw new Error('Action unavailable for this task.')
+    this.update()
+    return t
+  }
+
+  private pump() {
+    if (this.closing || this.state.paused) return
+    if (this.state.demo) {
+      for (const example of this.state.tasks) {
+        if (
+          example.status === 'running' &&
+          !this.active.has(example.id) &&
+          this.state.tasks.some(
+            (t) => t.agent === example.agent && t.status === 'queued' && !t.id.startsWith('example'),
+          )
+        )
+          this.finishExample(example)
+      }
+    }
+    for (const t of this.state.tasks) {
+      if (t.status !== 'queued' || this.working(t.agent) || this.busy.has(t.agent)) continue
+      if (
+        !t.dependsOn.every((id) =>
+          this.state.tasks.some((d) => d.id === id && d.status === 'done' && d.commit),
+        )
+      )
+        continue
+      t.status = 'running'
+      last(t).startedAt = Date.now()
+      t.activity = 'Preparing checkout'
+      const controller = new AbortController()
+      const promise = Promise.resolve()
+        .then(() => this.execute(t, controller.signal))
+        .finally(() => {
+          this.active.delete(t.id)
+          this.update()
+        })
+      this.active.set(t.id, { controller, promise })
+    }
+    this.persist()
+  }
+  private prompt(t: Task) {
+    const prompt = last(t).prompt
+    if (t.workers) {
+      return (
+        'Plan only. Read this repository and split the goal among these Antigravity sessions: ' +
+        JSON.stringify(t.workers.map(({ agent }) => ({ agent, name: this.profile(agent).name }))) +
+        '. Return ONLY JSON in this format: {"tasks":[{"id":"a","agent":"exact session ID","title":"Short task","prompt":"Self-contained instructions","dependsOn":[]}]}. Use 2–16 tasks. Use all selected agents. Give independent work distinct files. Dependencies are task IDs, and start only once applied. No file changes. Goal:\n' +
+        prompt
+      )
+    }
+    if (t.message) {
+      const chat = this.state.messages.filter(
+        (m) => m.project === t.project && (m.thread ?? 'main') === (t.thread ?? 'main'),
+      )
+      const history = chat
+        .slice(
+          0,
+          chat.findIndex((m) => m.id === t.message),
+        )
+        .filter(
+          (m) =>
+            m.text && (t.shareContext !== false || m.sender === t.agent || m.recipients?.includes(t.agent)),
+        )
+        .slice(-16)
+      const context = history.map((m) => ({
+        from: m.sender === 'user' ? 'User' : this.profile(m.sender).name,
+        text: m.text.slice(-1600),
+      }))
+      return (
+        'You are ' +
+        this.profile(t.agent).name +
+        ' in a development thread. ' +
+        (t.mode === 'plan'
+          ? 'Answer in plan mode. Do not edit files.'
+          : 'Work in the current checkout. Leave changes for review. Do not merge or push.') +
+        ' Prior conversation (context only):\n' +
+        JSON.stringify(context) +
+        '\nUser message:\n' +
+        prompt
+      )
+    }
+    return prompt
+  }
+  private async execute(t: Task, signal: AbortSignal) {
+    const turn = last(t),
+      s = this.state,
+      p = this.profile(t.agent),
+      home = this.home(p)
+    const reply = s.messages.find((m) => m.task === t.id)
+    let release: (() => void) | undefined
+    let context = ''
+    try {
+      signal.throwIfAborted()
+      if (!s.demo) {
+        if (!p.checkedAt || p.error) throw new Error('Refresh this account before running tasks.')
+        release = lock(home, 'agent')
+        const project = this.project(t.project)
+        if (t.message && !t.tree) {
+          const { base } = await inspectRepo(project.root)
+          const prior = s.tasks
+            .slice(0, s.tasks.indexOf(t))
+            .reverse()
+            .find(
+              (other) =>
+                other.message &&
+                other.agent === t.agent &&
+                other.project === t.project &&
+                other.thread === t.thread &&
+                other.mode === t.mode &&
+                other.tree &&
+                !other.cleanup &&
+                !other.superseded,
+            )
+          if (prior?.tree && (t.mode === 'plan' ? prior.tree.base === base : prior.status === 'review')) {
+            if (this.busy.has(prior.id)) throw new Error('Finish reviewing the previous turn, then retry.')
+            // Validate against the checkout's actual base before transferring review ownership.
+            if (t.files?.length) {
+              this.busy.add(prior.id)
+              try {
+                context = await fileContext(project.root, t.files, prior.tree.base)
+              } finally {
+                this.busy.delete(prior.id)
+              }
+              signal.throwIfAborted()
+            }
+            t.tree = prior.tree
+            // Never carry a broader conversation or permission mode into a restricted follow-up.
+            if (
+              t.shareContext === prior.shareContext &&
+              t.access === prior.access &&
+              turn.model === last(prior).model
+            )
+              t.conversationId = prior.conversationId
+            if (t.mode === 'accept-edits') {
+              prior.superseded = true
+              prior.status = 'done'
+              this.reviewed.delete(prior.id)
+            }
+            this.persist()
+          }
+        }
+        if (!t.tree) {
+          const make = p.runner === 'native' ? createWorktree : createClone
+          t.tree = await make(project.root, join(home, 'worktrees', t.id), t.id)
+          this.persist()
+        }
+      }
+      signal.throwIfAborted()
+      t.activity = t.workers ? 'Planning work' : t.mode === 'plan' ? 'Reading the project' : 'Working'
+      if (!context && t.files?.length && !s.demo)
+        context = await fileContext(this.project(t.project).root, t.files, t.tree?.base)
+      const args: AgyOptions = {
+        fullAccess: t.access === 'full',
+        skills: t.skills,
+        home,
+        cwd: t.tree?.dir ?? '',
+        runner: p.runner,
+        prompt: this.prompt(t) + (context ? '\n\n' + context : ''),
+        mode: t.mode,
+        signal,
+        model: turn.model,
+        effort: t.effort,
+        conversationId: t.conversationId,
+        finalOnly: !!t.workers,
+        onEvent: (event) => {
+          if (event.type === 'text') {
+            if (turn.text.length < 250000) turn.text += event.text
+            if (reply) reply.text = turn.text
+          }
+          if (event.type === 'activity') {
+            t.activity = event.text
+            const log = (turn.events ??= [])
+            if (log.at(-1) !== event.text) log.push(event.text)
+            if (log.length > 100) log.shift()
+          }
+          if (event.type === 'usage') {
+            const { type, ...counts } = event
+            turn.usage = counts
+          }
+          if (event.type === 'conversation') t.conversationId = event.id
+          this.saveLater()
+        },
+      }
+      if (s.demo) await simulate(args, t.workers)
+      else await this.run(args)
+      signal.throwIfAborted()
+      if (t.workers) {
+        try {
+          t.proposal = proposalFrom(turn.text, t.workers)
+        } catch (e) {
+          t.planError = message(e)
+        }
+      }
+      if (!t.message || t.mode === 'accept-edits') {
+        const diff = s.demo ? sampleDiff(t) : await diffWorktree(t.tree!)
+        t.changes = { added: diff.added, removed: diff.removed, files: diff.files.length }
+      }
+      signal.throwIfAborted()
+      t.status = t.message && t.mode === 'plan' ? 'done' : 'review'
+    } catch (e) {
+      t.status = signal.aborted ? 'cancelled' : 'failed'
+      turn.error = signal.aborted ? 'Stopped by user' : message(e).slice(-1800)
+    } finally {
+      release?.()
+      turn.endedAt = Date.now()
+      t.activity = undefined
+    }
+  }
+  async idle() {
+    while (this.active.size) await Promise.all([...this.active.values()].map((a) => a.promise))
+  }
+  async close() {
+    this.closing = true
+    this.links.close()
+    for (const a of this.active.values()) a.controller.abort()
+    await this.idle()
+    clearTimeout(this.timer)
+    this.persist()
+  }
+}

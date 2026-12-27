@@ -1,0 +1,550 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import type { AgyOptions, runAgy } from '../src/agy.js'
+import { Engine } from '../src/engine.js'
+import { usageOf, type PlanItem, type Profile, type Project, type Task, type Worker } from '../src/model.js'
+import { emptyState, load } from '../src/storage.js'
+import type { TurnDiff } from '../src/worktrees.js'
+
+function git(cwd: string, ...args: string[]) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+}
+
+function repo(dir: string) {
+  mkdirSync(dir)
+  git(dir, 'init', '-q', '-b', 'main')
+  git(dir, 'config', 'user.name', 'AgySwarm Test')
+  git(dir, 'config', 'user.email', 'engine@example.test')
+  git(dir, 'config', 'commit.gpgSign', 'false')
+  writeFileSync(join(dir, '.gitattributes'), '* text=auto eol=lf\n')
+  writeFileSync(join(dir, 'app.txt'), 'original\n')
+  git(dir, 'add', '-A')
+  git(dir, 'commit', '-qm', 'initial')
+  return dir
+}
+
+// All projects, profiles, checkouts and Git operations are temporary. Injecting
+// the worker lets the actual scheduler run without any login or model traffic.
+async function setup(t: TestContext, run: typeof runAgy) {
+  const temp = realpathSync(mkdtempSync(join(tmpdir(), 'agy engine ')))
+  const root = join(temp, 'profiles and state')
+  mkdirSync(root)
+  const source = repo(join(temp, 'project one'))
+  const engine = new Engine(root, emptyState(), run)
+  t.after(async () => {
+    await engine.close()
+    rmSync(temp, { recursive: true, force: true, maxRetries: 5 })
+  })
+  const { state } = engine
+  const action = (name: string, data: Record<string, unknown>) => engine.action(name, data)
+  const project = ((await action('project', { root: source })) as Project).id
+  const account = async (
+    name: string,
+    runner: Profile['runner'],
+    model: string,
+    effort: string,
+  ): Promise<Worker> => {
+    const profile = (await action('profile', { name, runner, model, plan: 'Test plan' })) as Profile
+    const current = state.profiles.find((p) => p.id === profile.id)!
+    current.checkedAt = Date.now()
+    current.models = [model]
+    return { agent: profile.id, model, effort }
+  }
+  const first = await account('First', 'native', 'gemini-a', 'medium')
+  const second = await account('Second', 'docker', 'gemini-b', 'high')
+  const launch = async (prompt: string, strategy = 'task', workers = [first]) =>
+    ((await action('launch', { project, workers, strategy, prompt })) as Task).id
+  const task = (id: string) => state.tasks.find((item) => item.id === id)!
+  return { temp, root, source, state, engine, action, project, launch, first, second, task }
+}
+
+async function waitUntil(check: () => boolean) {
+  const deadline = Date.now() + 30_000
+  while (!check()) {
+    if (Date.now() > deadline) assert.fail('Worker did not reach the expected state')
+    await delay(15)
+  }
+}
+
+test('pause prevents dispatch, a native session runs one task at a time, and both queued and running tasks can be cancelled', async (t) => {
+  const calls: AgyOptions[] = []
+  const { engine, state, action, launch, task, first } = await setup(t, async (options) => {
+    calls.push(options)
+    if (calls.length === 1) {
+      await new Promise<void>((resolve) =>
+        options.signal.addEventListener('abort', () => resolve(), { once: true }),
+      )
+      throw new DOMException('Cancelled', 'AbortError')
+    }
+    options.onEvent({ type: 'text', text: 'Finished' })
+  })
+  await assert.rejects(action('profile', { name: 'Another native account', runner: 'native' }))
+  await assert.rejects(launch('Duplicate agents', 'swarm', [first, first]))
+  await action('pause', { paused: true })
+  const a = await launch('Wait for cancellation')
+  const b = await launch('Cancel before dispatch')
+  const c = await launch('Next task')
+  assert.ok(state.tasks.every((task) => task.status === 'queued'))
+  assert.equal(calls.length, 0)
+  await action('cancel', { id: b })
+  await action('pause', { paused: false })
+  await waitUntil(() => calls.length > 0)
+  assert.equal(task(a).status, 'running')
+  assert.equal(task(b).status, 'cancelled')
+  assert.equal(task(c).status, 'queued')
+  await action('pause', { paused: true })
+  assert.equal(calls[0].signal.aborted, false)
+  await action('cancel', { id: a })
+  await engine.idle()
+  assert.equal(calls[0].signal.aborted, true)
+  assert.equal(task(a).status, 'cancelled')
+  assert.equal(task(c).status, 'queued')
+  await action('pause', { paused: false })
+  await engine.idle()
+  assert.equal(task(c).status, 'review')
+  assert.equal(task(c).turns[0].text, 'Finished')
+  assert.equal(calls.length, 2)
+  assert.notEqual(calls[0].cwd, calls[1].cwd)
+})
+
+test('follow-up resumes the same conversation and checkout, preserving turn usage through review and cleanup', async (t) => {
+  const calls: AgyOptions[] = []
+  const { engine, root, source, launch, first, action, task } = await setup(t, async (options) => {
+    calls.push(options)
+    options.onEvent({ type: 'conversation', id: 'conversation-1' })
+    options.onEvent({ type: 'text', text: 'Wrote ' })
+    options.onEvent({ type: 'text', text: 'the file.' })
+    options.onEvent({ type: 'usage', input: 8, output: 1, total: 9 })
+    options.onEvent({ type: 'usage', input: 10, output: 3, cached: 6, reasoning: 1, total: 13 })
+    writeFileSync(join(options.cwd, 'app.txt'), 'revision ' + calls.length + '\n')
+  })
+  const id = await launch('Write the file')
+  await engine.idle()
+  assert.equal(task(id).status, 'review')
+  assert.equal(task(id).turns[0].text, 'Wrote the file.')
+  assert.equal(calls[0].mode, 'accept-edits')
+  assert.equal(calls[0].model, first.model)
+  assert.equal(calls[0].effort, first.effort)
+  assert.equal(calls[0].conversationId, undefined)
+  await action('follow', { id, prompt: 'Write another revision' })
+  await engine.idle()
+  assert.equal(calls[1].conversationId, 'conversation-1')
+  assert.equal(calls[1].cwd, calls[0].cwd)
+  assert.equal(calls[1].home, calls[0].home)
+  assert.notEqual(calls[0].cwd, source)
+  assert.deepEqual(usageOf(task(id).turns), { input: 20, output: 6, total: 26, cached: 12, reasoning: 2 })
+  assert.equal(readFileSync(join(source, 'app.txt'), 'utf8'), 'original\n')
+  const diff = (await action('diff', { id })) as TurnDiff
+  assert.match(diff.patch, /\+revision 2/)
+  await assert.rejects(action('cleanup', { id }))
+  await action('apply', { id })
+  assert.equal(task(id).status, 'done')
+  assert.equal(task(id).commit, git(source, 'rev-parse', 'HEAD'))
+  assert.equal(readFileSync(join(source, 'app.txt'), 'utf8'), 'revision 2\n')
+  assert.equal(git(source, 'status', '--porcelain'), '')
+  await action('cleanup', { id })
+  assert.equal(existsSync(calls[0].cwd), false)
+  assert.equal(load(root).tasks.find((t) => t.id === id)?.turns.length, 2)
+})
+
+test('a failed run keeps its partial output and can be retried without approving changes', async (t) => {
+  const calls: AgyOptions[] = []
+  const { engine, action, launch, task } = await setup(t, async (options) => {
+    calls.push(options)
+    options.onEvent({ type: 'text', text: 'Draft' })
+    if (calls.length === 1) throw new Error('Temporary model error')
+  })
+  const id = await launch('Research this project', 'plan')
+  await engine.idle()
+  assert.equal(task(id).status, 'failed')
+  assert.equal(task(id).turns[0].text, 'Draft')
+  assert.match(task(id).turns[0].error!, /Temporary model error/)
+  await action('follow', { id })
+  await engine.idle()
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].mode, 'plan')
+  assert.equal(calls[1].cwd, calls[0].cwd)
+  assert.equal(task(id).status, 'review')
+  await action('finish', { id })
+  assert.equal(task(id).status, 'done')
+  assert.equal(task(id).commit, undefined)
+})
+
+test('chat fans out across isolated profiles and shares history only within the project', async (t) => {
+  const calls: AgyOptions[] = []
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const { engine, state, temp, action, project, first, second } = await setup(t, async (options) => {
+    calls.push(options)
+    if (calls.length === 2) release()
+    await gate
+    options.onEvent({ type: 'text', text: 'Reply from ' })
+    options.onEvent({ type: 'text', text: options.runner + ' session.' })
+    options.onEvent({ type: 'usage', input: 7, output: 2 })
+  })
+  const workers = [first, second]
+  try {
+    await action('chat', { project, workers, text: 'Review the first project' })
+    await waitUntil(() => calls.length === 2)
+  } finally {
+    release()
+  }
+  await engine.idle()
+  assert.ok(calls.every((o) => o.mode === 'plan'))
+  assert.notEqual(calls[0].home, calls[1].home)
+  assert.notEqual(calls[0].cwd, calls[1].cwd)
+  assert.equal(state.messages.length, 3)
+  for (const worker of workers) {
+    const reply = state.messages.find((m) => m.sender === worker.agent)!
+    const task = state.tasks.find((t) => t.id === reply.task)!
+    assert.equal(task.agent, worker.agent)
+    assert.equal(task.message, state.messages.find((m) => !m.task)?.id)
+    assert.equal(task.turns[0].text, reply.text)
+    assert.equal(usageOf(task.turns).total, 9)
+  }
+  await action('chat', { project, workers: [first], text: 'Summarize both replies' })
+  await engine.idle()
+  assert.equal(calls.length, 3)
+  assert.match(calls[2].prompt, /Review the first project/)
+  assert.match(calls[2].prompt, /Reply from native session/)
+  assert.match(calls[2].prompt, /Reply from docker session/)
+  const other = (await action('project', { root: repo(join(temp, 'project two')) })) as Project
+  await action('chat', { project: other.id, workers: [first], text: 'Only this project' })
+  await engine.idle()
+  assert.equal(calls.length, 4)
+  assert.doesNotMatch(calls[3].prompt, /Review the first project|Reply from|Summarize both replies/)
+})
+
+test('swarm requires explicit approval, validates dependencies, pins operator-selected models and waits for applied work', async (t) => {
+  const calls: AgyOptions[] = []
+  let proposed: PlanItem[] = []
+  let previousFile = ''
+  const { engine, source, state, action, launch, task, first, second } = await setup(t, async (options) => {
+    calls.push(options)
+    if (options.mode === 'plan') {
+      options.onEvent({ type: 'text', text: JSON.stringify({ tasks: proposed }) })
+    } else if (options.runner === 'native') {
+      writeFileSync(join(options.cwd, 'shared.txt'), 'first change\n')
+      options.onEvent({ type: 'text', text: 'Created the file.' })
+    } else {
+      previousFile = readFileSync(join(options.cwd, 'shared.txt'), 'utf8')
+      writeFileSync(join(options.cwd, 'test.txt'), 'second change\n')
+      options.onEvent({ type: 'text', text: 'Added the test.' })
+    }
+  })
+  proposed = [
+    {
+      ...first,
+      id: 'file',
+      title: 'Write a file',
+      prompt: 'Create shared.txt',
+      dependsOn: [],
+      model: 'wrong-model',
+    },
+    {
+      ...second,
+      id: 'test',
+      title: 'Test the file',
+      prompt: 'Check shared.txt',
+      dependsOn: ['file'],
+      effort: 'low',
+    },
+  ]
+  const id = await launch('Implement and test a change', 'swarm', [first, second])
+  await engine.idle()
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].mode, 'plan')
+  assert.equal(calls[0].finalOnly, true)
+  assert.equal(state.tasks.length, 1)
+  const tasks = task(id).proposal!
+  assert.equal(tasks[0].model, first.model)
+  assert.equal(tasks[1].effort, second.effort)
+  for (const invalid of [
+    [{ ...tasks[0], agent: 'not-in-swarm' }],
+    [{ ...tasks[0], dependsOn: ['missing'] }],
+    [{ ...tasks[0], dependsOn: ['test'] }, tasks[1]],
+    [tasks[0], tasks[0]],
+  ])
+    await assert.rejects(action('approve', { id, tasks: invalid }))
+  assert.equal(state.tasks.length, 1)
+  await action('approve', { id, tasks })
+  await engine.idle()
+  assert.equal(state.tasks.length, 3)
+  await assert.rejects(action('approve', { id, tasks }))
+  assert.equal(calls.length, 2)
+  const file = state.tasks.find((t) => t.title === tasks[0].title)!
+  const check = state.tasks.find((t) => t.title === tasks[1].title)!
+  assert.equal(file.status, 'review')
+  assert.equal(check.status, 'queued')
+  assert.deepEqual(check.dependsOn, [file.id])
+  assert.equal(existsSync(join(source, 'shared.txt')), false)
+  await action('diff', { id: file.id })
+  await action('apply', { id: file.id })
+  await engine.idle()
+  assert.equal(calls.length, 3)
+  assert.equal(calls[2].runner, 'docker')
+  assert.equal(calls[2].model, second.model)
+  assert.equal(calls[2].effort, second.effort)
+  assert.equal(previousFile, 'first change\n')
+  assert.equal(check.tree?.kind, 'clone')
+  assert.equal(check.status, 'review')
+  assert.equal(existsSync(join(source, 'test.txt')), false)
+  await action('diff', { id: check.id })
+  await action('apply', { id: check.id })
+  assert.equal(readFileSync(join(source, 'test.txt'), 'utf8'), 'second change\n')
+})
+
+test('a malformed coordinator reply never launches workers or bypasses review', async (t) => {
+  let runs = 0
+  const { engine, state, action, launch, first, second, task } = await setup(t, async (options) => {
+    runs++
+    options.onEvent({ type: 'text', text: 'I could not finish the plan.' })
+  })
+  const id = await launch('Plan the changes', 'swarm', [first, second])
+  await engine.idle()
+  assert.ok(task(id).planError)
+  assert.equal(task(id).proposal, undefined)
+  await assert.rejects(action('approve', { id, tasks: [] }))
+  await assert.rejects(action('apply', { id }))
+  assert.equal(state.tasks.length, 1)
+  assert.equal(runs, 1)
+})
+
+test('a restart keeps queued tasks paused and preserves interrupted work without replaying a model turn', async (t) => {
+  let runs = 0
+  const run: typeof runAgy = async (options) => {
+    runs++
+    await new Promise<void>((resolve) =>
+      options.signal.addEventListener('abort', () => resolve(), { once: true }),
+    )
+  }
+  const { root, engine, launch } = await setup(t, run)
+  const active = await launch('Started before shutdown')
+  const pending = await launch('Will run after resuming')
+  await waitUntil(() => runs === 1)
+  // A crash leaves exactly this on-disk snapshot. Stop the in-memory worker
+  // before reconstructing the engine so it cannot modify the test checkouts.
+  const snapshot = load(root)
+  assert.equal(snapshot.tasks.find((t) => t.id === active)?.status, 'running')
+  await engine.close()
+  const restarted = new Engine(root, snapshot, run)
+  try {
+    assert.equal(restarted.state.paused, true)
+    const interrupted = restarted.state.tasks.find((t) => t.id === active)!
+    assert.equal(interrupted.status, 'failed')
+    assert.ok(interrupted.turns[0].error)
+    assert.ok(interrupted.turns[0].endedAt)
+    assert.equal(restarted.state.tasks.find((t) => t.id === pending)?.status, 'queued')
+    assert.equal(runs, 1)
+  } finally {
+    await restarted.close()
+  }
+})
+
+test('named threads keep their own history, checkout and conversation within each project', async (t) => {
+  const calls: AgyOptions[] = []
+  const { action, engine, first, project, root, temp, state } = await setup(t, async (options) => {
+    calls.push(options)
+    options.onEvent({ type: 'conversation', id: 'conversation-' + calls.length })
+    options.onEvent({ type: 'text', text: 'response-' + calls.length })
+  })
+  const { id: thread } = (await action('thread', { project, title: 'Review notes' })) as { id: string }
+  const chat = { project, workers: [first] }
+  await action('chat', { ...chat, text: 'Main discussion' })
+  await engine.idle()
+  await action('chat', { ...chat, thread, text: 'Named discussion' })
+  await engine.idle()
+  assert.doesNotMatch(calls[1].prompt, /Main discussion|response-1/)
+  assert.equal(calls[1].conversationId, undefined)
+  assert.notEqual(calls[1].cwd, calls[0].cwd)
+  await action('chat', { ...chat, thread: 'main', text: 'Continue on main' })
+  await engine.idle()
+  assert.equal(calls[2].conversationId, 'conversation-1')
+  assert.equal(calls[2].cwd, calls[0].cwd)
+  assert.match(calls[2].prompt, /Main discussion/)
+  assert.doesNotMatch(calls[2].prompt, /Named discussion|response-2/)
+  await action('chat', { ...chat, thread, text: 'Continue review' })
+  await engine.idle()
+  assert.equal(calls[3].conversationId, 'conversation-2')
+  assert.equal(calls[3].cwd, calls[1].cwd)
+  assert.match(calls[3].prompt, /Named discussion/)
+  assert.doesNotMatch(calls[3].prompt, /Main discussion|response-3/)
+  const other = (await action('project', { root: repo(join(temp, 'other repo')) })) as Project
+  await assert.rejects(action('chat', { ...chat, project: other.id, thread, text: 'Wrong project' }))
+  assert.equal(state.messages.length, 8)
+  assert.deepEqual(load(root).threads, [{ id: thread, project, title: 'Review notes' }])
+})
+
+test('turning off shared history keeps only addressed messages and resets the broader CLI conversation', async (t) => {
+  const calls: AgyOptions[] = []
+  const { action, engine, project, first, second } = await setup(t, async (options) => {
+    calls.push(options)
+    options.onEvent({ type: 'conversation', id: 'conversation-' + calls.length })
+    options.onEvent({ type: 'text', text: 'answer-' + calls.length })
+  })
+  async function ask(worker: Worker, text: string, shareContext: boolean) {
+    await action('chat', { project, workers: [worker], text, shareContext })
+    await engine.idle()
+    return calls.at(-1)!
+  }
+  await ask(second, 'Question for second', true)
+  const shared = await ask(first, 'Question for first', true)
+  assert.match(shared.prompt, /Question for second/)
+  assert.match(shared.prompt, /answer-1/)
+  const restricted = await ask(first, 'Private follow-up', false)
+  assert.equal(restricted.conversationId, undefined)
+  assert.match(restricted.prompt, /Question for first/)
+  assert.match(restricted.prompt, /answer-2/)
+  assert.doesNotMatch(restricted.prompt, /Question for second|answer-1/)
+  const continued = await ask(first, 'Continue privately', false)
+  assert.equal(continued.conversationId, 'conversation-3')
+  assert.match(continued.prompt, /Private follow-up/)
+  assert.doesNotMatch(continued.prompt, /Question for second|answer-1/)
+  const restored = await ask(first, 'Share again', true)
+  assert.match(restored.prompt, /Question for second/)
+  assert.match(restored.prompt, /answer-1/)
+})
+
+test('full access requires confirmation for every send or retry and never carries into edit mode', async (t) => {
+  const calls: AgyOptions[] = []
+  const { action, engine, project, state, first } = await setup(t, async (options) => {
+    calls.push(options)
+    options.onEvent({ type: 'conversation', id: 'full-session' })
+    if (calls.length === 1) throw new Error('Interrupted')
+    options.onEvent({ type: 'text', text: 'Completed' })
+  })
+  const chat = { project, workers: [first], access: 'full', text: 'Work on this change' }
+  for (const confirmedFullAccess of [undefined, false, 'true']) {
+    await assert.rejects(action('chat', { ...chat, confirmedFullAccess }), /Confirm full access/)
+  }
+  assert.equal(state.messages.length, 0)
+  assert.equal(state.tasks.length, 0)
+  await action('chat', { ...chat, confirmedFullAccess: true })
+  await engine.idle()
+  const task = state.tasks[0]
+  assert.equal(task.status, 'failed')
+  assert.equal(calls[0].fullAccess, true)
+  await assert.rejects(action('follow', { id: task.id }), /Confirm full access/)
+  assert.equal(task.turns.length, 1)
+  await action('follow', { id: task.id, confirmedFullAccess: true })
+  await engine.idle()
+  assert.equal(calls[1].fullAccess, true)
+  assert.equal(task.status, 'review')
+  await assert.rejects(action('chat', chat), /Confirm full access/)
+  await action('chat', { ...chat, access: 'edit' })
+  await engine.idle()
+  assert.equal(calls.length, 3)
+  assert.equal(calls[2].mode, 'accept-edits')
+  assert.equal(calls[2].fullAccess, false)
+  assert.equal(calls[2].conversationId, undefined)
+})
+
+test('coding chat reuses the checkout, attaches committed files and requires fresh review before applying', async (t) => {
+  const calls: AgyOptions[] = []
+  const before: string[] = []
+  const { action, engine, state, first, source, project } = await setup(t, async (options) => {
+    calls.push(options)
+    const file = join(options.cwd, 'app.txt')
+    before.push(readFileSync(file, 'utf8'))
+    writeFileSync(file, 'edited ' + calls.length + '\n')
+    options.onEvent({ type: 'conversation', id: 'editing-session' })
+    options.onEvent({ type: 'text', text: 'Edited the file' })
+  })
+  const chat = { project, workers: [first], access: 'edit', text: 'Revise this file' }
+  assert.deepEqual(await action('files', { project, query: 'app' }), ['app.txt'])
+  await assert.rejects(action('chat', { ...chat, files: ['.env'] }), /environment files/)
+  await assert.rejects(action('chat', { ...chat, skills: ['bad/name'] }), /skill names/)
+  assert.equal(state.messages.length, 0)
+  await action('chat', { ...chat, files: ['app.txt'], skills: ['check-changes'] })
+  await engine.idle()
+  const original = state.tasks[0]
+  assert.equal(original.status, 'review')
+  assert.match(calls[0].prompt, /original/)
+  assert.deepEqual(calls[0].skills, ['check-changes'])
+  await action('diff', { id: original.id })
+  await action('chat', { ...chat, text: 'Revise it again' })
+  await engine.idle()
+  const current = state.tasks[1]
+  assert.equal(calls[1].conversationId, 'editing-session')
+  assert.equal(calls[1].cwd, calls[0].cwd)
+  assert.deepEqual(before, ['original\n', 'edited 1\n'])
+  assert.equal(original.superseded, true)
+  assert.equal(original.status, 'done')
+  assert.equal(current.status, 'review')
+  assert.equal(readFileSync(join(source, 'app.txt'), 'utf8'), 'original\n')
+  await assert.rejects(action('apply', { id: original.id }))
+  await assert.rejects(action('apply', { id: current.id }), /latest changes/)
+  const diff = (await action('diff', { id: current.id })) as TurnDiff
+  assert.match(diff.patch, /\+edited 2/)
+  await action('apply', { id: current.id })
+  assert.equal(readFileSync(join(source, 'app.txt'), 'utf8'), 'edited 2\n')
+  assert.equal(current.status, 'done')
+})
+
+test('only the latest chat turn can clean a shared checkout and cleanup marks all owners', async (t) => {
+  const { action, engine, project, first, state, root } = await setup(t, async (options) => {
+    options.onEvent({ type: 'text', text: 'Reviewed the project' })
+  })
+  for (const text of ['Read the project', 'Summarize it']) {
+    await action('chat', { project, workers: [first], text })
+    await engine.idle()
+  }
+  const [earlier, latest] = state.tasks
+  const dir = latest.tree!.dir
+  assert.equal(earlier.tree!.dir, dir)
+  assert.equal(earlier.status, 'done')
+  assert.equal(latest.status, 'done')
+  await assert.rejects(action('cleanup', { id: earlier.id }))
+  assert.ok(existsSync(dir))
+  assert.ok(state.tasks.every((task) => !task.cleanup))
+  await action('cleanup', { id: latest.id })
+  assert.equal(existsSync(dir), false)
+  assert.ok(state.tasks.every((task) => task.cleanup))
+  assert.ok(load(root).tasks.every((task) => task.cleanup))
+})
+
+test('an attachment added after the coding checkout cannot supersede its pending review', async (t) => {
+  let calls = 0
+  const { action, engine, project, first, state, source } = await setup(t, async (options) => {
+    calls++
+    writeFileSync(join(options.cwd, 'app.txt'), 'pending edit\n')
+    options.onEvent({ type: 'text', text: 'Ready for review' })
+  })
+  const chat = { project, workers: [first], access: 'edit' }
+  await action('chat', { ...chat, text: 'Edit app.txt' })
+  await engine.idle()
+  const prior = state.tasks[0]
+  assert.equal(prior.status, 'review')
+  writeFileSync(join(source, 'new.txt'), 'added later\n')
+  git(source, 'add', 'new.txt')
+  git(source, 'commit', '-qm', 'Add a file outside the pending checkout')
+  assert.deepEqual(await action('files', { project, query: 'new.txt' }), ['new.txt'])
+  const result = await action('chat', { ...chat, text: 'Also read this file', files: ['new.txt'] }).catch(
+    (error: Error) => error,
+  )
+  await engine.idle()
+  if (!(result instanceof Error)) assert.equal(state.tasks[1].status, 'failed')
+  assert.equal(calls, 1)
+  assert.equal(prior.status, 'review')
+  assert.ok(!prior.superseded)
+  const diff = (await action('diff', { id: prior.id })) as TurnDiff
+  assert.match(diff.patch, /\+pending edit/)
+  await action('apply', { id: prior.id })
+  assert.equal(readFileSync(join(source, 'app.txt'), 'utf8'), 'pending edit\n')
+  assert.equal(readFileSync(join(source, 'new.txt'), 'utf8'), 'added later\n')
+})

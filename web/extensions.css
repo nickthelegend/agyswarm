@@ -1,0 +1,457 @@
+/* Composer tools. This file is bundled before style.css, so anything that adjusts
+   a shared class is scoped to outrank it rather than relying on order. */
+.ext-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 32px;
+  padding: 0 10px 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--soft);
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+.ext-trigger:hover {
+  background: var(--hover);
+  border-color: var(--line-strong);
+  color: var(--foreground);
+}
+.ext-trigger.active {
+  border-color: var(--line-strong);
+  color: var(--foreground);
+}
+.ext-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--primary);
+  color: var(--primary-ink);
+  font: 600 13px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* One steady size, so changing tabs never moves the dialog. */
+.dialog:has(.ext) {
+  width: min(500px, calc(100vw - 32px));
+  height: min(580px, calc(100dvh - 48px));
+  overflow: hidden;
+}
+.dialog-body:has(> .ext) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 0 16px;
+}
+.dialog-body:has(> .ext) > header {
+  flex: none;
+  height: 52px;
+  margin-right: -8px;
+}
+.ext {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.ext .segments {
+  flex: none;
+}
+.ext .segments button {
+  flex: 1;
+  justify-content: center;
+}
+.ext .segments button[aria-selected='true'] {
+  background: var(--selected);
+  color: var(--foreground);
+}
+.ext-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  padding-top: 10px;
+}
+.ext-panel > * {
+  flex: none;
+}
+.ext-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ext-bar > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.ext-bar .icon-button {
+  margin-right: -8px;
+}
+.ext-search {
+  position: relative;
+}
+.ext-search svg {
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  color: var(--muted);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+.ext-search .input {
+  padding-left: 35px;
+}
+.ext-hint {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.ext-hint span:last-child {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.ext-warning {
+  display: flex;
+  gap: 8px;
+  max-height: 84px;
+  overflow-y: auto;
+  color: var(--warn);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.ext-warning svg {
+  margin-top: 2px;
+}
+
+/* Results */
+.ext-panel > .ext-scroll {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0 -8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 8px;
+}
+.ext-scroll > * {
+  flex: none;
+}
+.ext-stale {
+  opacity: 0.55;
+}
+.ext-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+.ext-row:hover:not(:disabled) {
+  background: var(--hover);
+}
+.ext-row:focus-visible {
+  outline-offset: -2px;
+}
+.ext-row:disabled {
+  opacity: 0.45;
+}
+.ext-box {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border: 1px solid var(--muted);
+  border-radius: 5px;
+}
+.ext-row[aria-checked='true'] .ext-box {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-ink);
+}
+.ext-path {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.ext-path b,
+.ext-path span,
+.ext-skill b,
+.ext-skill small,
+.ext-server b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ext-path b {
+  flex: 0 1 auto;
+  max-width: 100%;
+  font-weight: 500;
+}
+.ext-path span {
+  flex: 1 4 0;
+  min-width: 56px;
+  color: var(--muted);
+}
+.ext-path span:empty {
+  display: none;
+}
+.ext-skill {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.ext-skill > span {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+.ext-skill b {
+  font-weight: 550;
+}
+.ext-skill small {
+  color: var(--muted);
+  font-size: 13px;
+}
+.ext-skill > span small {
+  max-width: 45%;
+}
+.ext-more {
+  padding: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.ext-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  margin: auto;
+  padding: 24px 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.ext-failed {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: 12px 8px;
+}
+
+/* Servers */
+.ext-server + .ext-server {
+  border-top: 1px solid var(--line);
+}
+.ext-server > div {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding-left: 8px;
+}
+.ext-server b {
+  flex: 1;
+  min-width: 0;
+  font-weight: 550;
+}
+.ext-switch {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 40px;
+  flex: none;
+  border-radius: 8px;
+}
+.ext-switch:focus-visible,
+.ext-server .icon-button:focus-visible {
+  outline-offset: -2px;
+}
+.ext-switch i {
+  width: 34px;
+  height: 20px;
+  padding: 2px;
+  border: 1px solid var(--muted);
+  border-radius: 10px;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+.ext-switch i::before {
+  content: '';
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 0.15s ease-out;
+}
+.ext-switch[aria-checked='true'] i {
+  border-color: var(--ok);
+  background: var(--ok);
+}
+.ext-switch[aria-checked='true'] i::before {
+  background: var(--background);
+  transform: translateX(14px);
+}
+.ext-switch[aria-disabled='true'],
+.ext-confirm [aria-disabled='true'] {
+  opacity: 0.5;
+}
+.ext-server > .ext-confirm {
+  gap: 8px;
+  padding: 4px 8px 10px;
+}
+.ext-confirm p {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ext-panel > .ext-add {
+  align-self: flex-start;
+  margin-bottom: 12px;
+}
+.ext-panel > .ext-form {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding-bottom: 12px;
+}
+.ext-form > * {
+  flex: none;
+}
+/* The fields scroll. The error and the buttons stay in view. */
+.ext-form > .ext-fields {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  margin: 0 -3px;
+  overflow-y: auto;
+  padding: 0 3px 3px;
+}
+.ext-fields > * {
+  flex: none;
+}
+.ext-fields textarea.input {
+  height: auto;
+  padding: 9px 12px;
+  resize: vertical;
+}
+
+/* What goes with the message */
+.ext-tray {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 0 -16px;
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--line);
+}
+.ext-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 76px;
+  margin: -3px;
+  overflow-y: auto;
+  padding: 3px;
+}
+.ext-chips button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 200px;
+  height: 30px;
+  flex: none;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--selected);
+  font-size: 13px;
+  font-weight: 500;
+}
+.ext-chips button:hover {
+  background: var(--hover);
+}
+.ext-chips span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ext-chips svg {
+  color: var(--muted);
+}
+.ext-chips button:hover svg:last-child {
+  color: var(--foreground);
+}
+.ext-done {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ext-done p {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 860px) {
+  .ext-trigger {
+    height: 44px;
+    padding: 0 8px;
+    border-color: transparent;
+  }
+  .dialog:has(.ext) {
+    width: 100%;
+    height: min(640px, 86dvh);
+  }
+  .ext-row {
+    min-height: 44px;
+  }
+  .ext-switch {
+    height: 44px;
+  }
+  .ext .segments button {
+    min-width: 44px;
+  }
+  .ext-tray {
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+  /* One swipeable line keeps the results tall. */
+  .ext-chips {
+    flex-wrap: nowrap;
+    max-height: none;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .ext-chips button {
+    height: 44px;
+    padding: 0 12px;
+  }
+}

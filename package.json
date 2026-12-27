@@ -1,0 +1,47 @@
+{
+  "name": "agyswarm",
+  "version": "0.1.0",
+  "description": "A local development board for parallel Google Antigravity CLI sessions",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "bin": {
+    "agyswarm": "dist/src/cli.js"
+  },
+  "files": [
+    "dist/src",
+    "dist/public",
+    "docker",
+    "docs",
+    "CONTRIBUTING.md",
+    "THIRD_PARTY_NOTICES.md",
+    "Launch.cmd",
+    "Launch.command"
+  ],
+  "scripts": {
+    "build": "node scripts/clean.mjs && tsc && node scripts/web.mjs",
+    "check": "tsc --noEmit",
+    "start": "node dist/src/cli.js",
+    "demo": "node dist/src/cli.js --demo",
+    "test": "npm run build && node --test \"dist/test/*.test.js\"",
+    "prepack": "npm run build",
+    "portable": "npm run build && node scripts/portable.mjs",
+    "ui-test": "node scripts/ui-test.mjs"
+  },
+  "devDependencies": {
+    "@fontsource-variable/geist": "^6.0.1",
+    "@fontsource-variable/geist-mono": "^6.0.1",
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2",
+    "lucide-react": "^1.96.0",
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "~5.9"
+  }
+}

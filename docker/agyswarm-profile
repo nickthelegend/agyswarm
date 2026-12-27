@@ -1,0 +1,66 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+
+unlocked() {
+  # Test the collection's lock state only. Never request any stored item.
+  dbus-send --session --type=method_call --print-reply --reply-timeout=1000 \
+    --dest=org.freedesktop.secrets /org/freedesktop/secrets/aliases/default \
+    org.freedesktop.DBus.Properties.Get string:org.freedesktop.Secret.Collection string:Locked \
+    2>/dev/null | grep -Eq 'boolean +false'
+}
+
+action=$1
+shift
+case "$action" in
+  start)
+    mkdir -p "$GNOME_KEYRING_CONTROL"
+    exec dbus-daemon --session --nofork --nopidfile --address="$DBUS_SESSION_BUS_ADDRESS"
+    ;;
+  unlock)
+    [[ -w /work && -x /work ]] || { echo 'Allow Docker Desktop to share the profile worktrees directory.' >&2; exit 1; }
+    [[ -w "$HOME" ]] || { echo 'The Docker profile volume is not writable.' >&2; exit 1; }
+    for i in {1..100}; do
+      [[ -S "$XDG_RUNTIME_DIR/bus" ]] && break
+      sleep 0.05
+    done
+    [[ -S "$XDG_RUNTIME_DIR/bus" ]] || { echo 'Profile bus failed to start.' >&2; exit 1; }
+    if [[ -e "$XDG_RUNTIME_DIR/ready" ]]; then
+      unlocked && exit 0
+      echo 'The profile keyring is locked. Restart this profile.' >&2
+      exit 1
+    fi
+    echo "Choose or enter this profile's local keyring passphrase. Keep it for future logins."
+    IFS= read -r -s -p 'Keyring passphrase: ' pass
+    echo
+    [[ -n "$pass" ]] || { echo 'An empty passphrase is not allowed.' >&2; exit 1; }
+    if [[ ! -e "$HOME/.local/share/keyrings/login.keyring" ]]; then
+      IFS= read -r -s -p 'Confirm new passphrase: ' confirm
+      echo
+      [[ "$pass" == "$confirm" ]] || { echo 'Passphrases did not match.' >&2; exit 1; }
+      unset confirm
+    fi
+    printf '%s' "$pass" | gnome-keyring-daemon --daemonize --unlock --components=secrets \
+      --control-directory="$GNOME_KEYRING_CONTROL" >/dev/null
+    unset pass
+    for i in {1..80}; do
+      if dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus \
+          org.freedesktop.DBus.NameHasOwner string:org.freedesktop.secrets | grep -Eq 'boolean +true' && unlocked; then
+        touch "$XDG_RUNTIME_DIR/ready"
+        exit 0
+      fi
+      sleep 0.1
+    done
+    echo 'Could not unlock the profile keyring. Check the passphrase.' >&2
+    exit 1
+    ;;
+  cli|task)
+    if [[ ! -e "$XDG_RUNTIME_DIR/ready" ]] || ! unlocked; then
+      echo 'This profile needs to be unlocked. Run the profile login command again.' >&2
+      exit 1
+    fi
+    if [[ "$action" == task ]]; then exec node /opt/agyswarm/task.mjs run "$@"; fi
+    exec "$@"
+    ;;
+  *) exit 2 ;;
+esac
