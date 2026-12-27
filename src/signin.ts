@@ -115,3 +115,33 @@ export async function manualLogin(
   const [code] = await once(child, 'close')
   return code ?? 1
 }
+
+// The official CLI owns the browser and the callback. No OAuth URL, credentials
+// or terminal output are relayed in the default native flow.
+export async function browserLogin(home: string, signal: AbortSignal): Promise<void> {
+  const env = profileEnv(home)
+  await mkdir(env.TMPDIR!, { recursive: true, mode: 0o700 })
+  const bin = agyBin()
+  await requireLogin(bin, home, env).catch(() => {
+    throw new Error(
+      'Browser sign-in needs a newer Antigravity CLI. Open System check or use terminal sign-in.',
+    )
+  })
+  signal.throwIfAborted()
+  const child = spawn(bin, ['login'], { cwd: home, env, windowsHide: true, stdio: 'ignore' })
+  let force: ReturnType<typeof setTimeout> | undefined
+  const stop = () => {
+    child.kill('SIGTERM')
+    force = setTimeout(() => child.kill('SIGKILL'), 2000)
+    force.unref()
+  }
+  signal.addEventListener('abort', stop, { once: true })
+  try {
+    const [code] = await once(child, 'close')
+    signal.throwIfAborted()
+    if (code !== 0) throw new Error('Google sign-in didn’t finish. Try again or use another browser.')
+  } finally {
+    signal.removeEventListener('abort', stop)
+    clearTimeout(force)
+  }
+}

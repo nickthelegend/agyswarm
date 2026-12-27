@@ -807,6 +807,38 @@ kbd {
     color-mix(in srgb, var(--thread) 22%, transparent);
   animation: weave 2.4s ease-in-out infinite;
 }
+/* Sits above the card's own click target. */
+.session-signin {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  margin: -4px 0;
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--muted);
+  text-underline-offset: 3px;
+}
+.session-signin:hover {
+  text-decoration-color: currentColor;
+}
+.session-chat {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 0 20px;
+  border-left: 1px solid var(--line);
+  margin-left: -1px;
+  font-weight: 500;
+}
+.session-chat:hover {
+  background: var(--raised);
+}
+.session-chat:focus-visible {
+  outline-offset: -3px;
+}
 .session-add {
   display: grid;
   place-items: center;
@@ -973,6 +1005,14 @@ kbd {
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+.card-response {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--soft);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
 }
 .card.done:not(.selected),
 .card.cancelled:not(.selected) {
@@ -1656,8 +1696,24 @@ kbd {
 .step-body {
   padding: 2px 0 24px 38px;
 }
-.step-body > .text-button {
+.step h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.step.done.open .step-value {
+  flex: none;
+  color: var(--muted);
+}
+.setup-skip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 10px;
   margin-top: 16px;
+  color: var(--muted);
+}
+.connect-guide {
+  color: var(--soft);
 }
 
 /* Lane and tab markers */
@@ -2804,8 +2860,17 @@ a.button {
   .choices label {
     padding: 10px 12px;
   }
-  .connect .actions .button {
+  .connect .actions .button,
+  .step-body > .actions .button {
     flex: 1 1 auto;
+  }
+  .session-signin {
+    min-height: 44px;
+    margin: -8px 0 -12px;
+  }
+  /* The dock already carries Chat. */
+  .session-chat {
+    display: none;
   }
   .plan-edit {
     padding-left: 0;

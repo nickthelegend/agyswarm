@@ -47,6 +47,7 @@ export type Task = {
   proposal?: PlanItem[]
   planError?: string
   changes?: { added: number; removed: number; files: number }
+  noChanges?: boolean
   cleanup?: boolean
   message?: string
   thread?: string

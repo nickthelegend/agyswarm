@@ -29,11 +29,11 @@ export async function pickFolder() {
   }
 }
 
-export async function loginTerminal(id: string, root: string, pipe?: string) {
+export async function loginTerminal(id: string, root: string, pipe?: string, manual = true) {
   if (!/^[a-f0-9]{16}$/.test(id)) throw new Error('Unknown session.')
   const cli = fileURLToPath(new URL('./cli.js', import.meta.url))
   const args = [process.execPath, cli, 'login', id, '--home', root]
-  if (pipe) args.push('--manual', '--notify', pipe)
+  if (pipe) args.push(...(manual ? ['--manual'] : []), '--notify', pipe)
   if (os === 'darwin') {
     // Terminal opens a new shell, which would otherwise lose explicit runtime and context choices.
     const overrides = ['DOCKER_CONTEXT', 'AGYSWARM_AGY_BIN']
@@ -57,7 +57,7 @@ export async function loginTerminal(id: string, root: string, pipe?: string) {
     if (os === 'win32') {
       // Start-Process creates a real Windows console. Paths travel as environment
       // data, never as executable PowerShell syntax. Keep errors visible.
-      const extra = pipe ? ' --manual --notify $env:SWARM_PIPE' : ''
+      const extra = pipe ? (manual ? ' --manual' : '') + ' --notify $env:SWARM_PIPE' : ''
       const script =
         'Start-Process -FilePath powershell.exe -ArgumentList @("-NoLogo","-NoProfile","-NoExit","-Command","& $env:SWARM_NODE $env:SWARM_ENTRY login $env:SWARM_ID --home $env:SWARM_DATA' +
         extra +

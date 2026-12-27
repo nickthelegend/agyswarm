@@ -1,6 +1,7 @@
 import { healthCheck, installCli, managedPath } from './runtime.js'
 import { fileContext, searchFiles } from './context.js'
 import { LoginLinks } from './links.js'
+import { browserLogin } from './signin.js'
 import { listExtensions, changeMcp, type McpRequest, type Extensions } from './extensions.js'
 import { randomUUID } from 'node:crypto'
 import { basename, isAbsolute, join } from 'node:path'
@@ -17,7 +18,8 @@ import {
   type Profile,
 } from './model.js'
 import { listModels, readQuota, runAgy, type AgyOptions } from './agy.js'
-import { stopDocker } from './docker.js'
+import { dockerStatus, startDockerDesktop } from './docker-health.js'
+import { requireLinuxEngine, stopDocker } from './docker.js'
 import {
   createClone,
   createWorktree,
@@ -25,6 +27,7 @@ import {
   diffWorktree,
   inspectRepo,
   removeWorktree,
+  type TurnDiff,
 } from './worktrees.js'
 import { lock, profileDir, save } from './storage.js'
 import { demoModels, sampleDiff, simulate } from './demo.js'
@@ -33,6 +36,7 @@ import { loginTerminal, pickFolder } from './platform.js'
 const uid = () => randomUUID().replaceAll('-', '').slice(0, 16)
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 const last = (t: Task) => t.turns[t.turns.length - 1]
+const satisfied = (t: Task) => t.status === 'done' && Boolean(t.commit || t.noChanges)
 const inferredTitle = (prompt: string) => prompt.split('\n')[0].slice(0, 90)
 function byId<T extends { id: string }>(list: T[], id: unknown): T {
   const found = list.find((p) => p.id === id)
@@ -48,6 +52,14 @@ const model = (v: unknown) => {
 export class Engine {
   private active = new Map<string, { controller: AbortController; promise: Promise<void> }>()
   private links = new LoginLinks()
+  private browserJobs = new Map<
+    string,
+    {
+      controller: AbortController
+      done: Promise<void>
+      status: { mode: 'browser'; waiting: boolean; error?: string; checked?: boolean }
+    }
+  >()
   private demoCatalogs = new Map<string, Extensions>()
   private busy = new Set<string>()
   private reviewed = new Map<string, string>()
@@ -70,6 +82,7 @@ export class Engine {
     private root: string,
     readonly state: State,
     private run = runAgy,
+    private host = { dockerStatus, startDockerDesktop, loginTerminal },
   ) {
     if (state.demo) {
       // Give the initial demo cards time to be inspected, then let them yield
@@ -88,6 +101,57 @@ export class Engine {
         }
       if (state.tasks.some((t) => t.status === 'queued')) state.paused = true
       this.persist()
+    }
+  }
+  private hasDependents(t: Task) {
+    return this.state.tasks.some((other) => other.dependsOn.includes(t.id))
+  }
+  private recordResult(t: Task, diff: TurnDiff) {
+    t.changes = { added: diff.added, removed: diff.removed, files: diff.files.length }
+    t.noChanges = (!t.workers && !t.proposal && !t.planError && diff.unchanged) || undefined
+    // A prerequisite needs an explicit decision even when there is no patch.
+    t.status = t.noChanges && !this.hasDependents(t) ? 'done' : 'review'
+  }
+  // Old releases left even a greeting waiting for a merge. Recheck only the
+  // selected project's managed checkouts when it is opened or refreshed.
+  private async refreshEmptyReviews(project: Project) {
+    if (this.state.demo) return
+    const root = await realpath(this.root)
+    for (const t of this.state.tasks) {
+      if (this.closing) return
+      const tree = t.tree
+      if (
+        t.project !== project.id ||
+        !tree ||
+        tree.root !== project.root ||
+        t.status !== 'review' ||
+        t.changes?.files !== 0 ||
+        t.noChanges ||
+        t.workers ||
+        t.commit ||
+        t.cleanup ||
+        t.superseded ||
+        this.busy.has(t.id) ||
+        !last(t)?.endedAt ||
+        last(t).error
+      )
+        continue
+      const owner = /^agyswarm\/([0-9a-f]{16})$/.exec(tree.branch)?.[1]
+      if (
+        !owner ||
+        !/^[0-9a-f]{16}$/.test(t.agent) ||
+        tree.dir !== join(profileDir(root, t.agent), 'worktrees', owner)
+      )
+        continue
+      const turn = last(t)
+      try {
+        if ((await realpath(tree.dir)) !== tree.dir) continue
+        const diff = await diffWorktree(tree)
+        if (t.status === 'review' && turn === last(t) && !this.busy.has(t.id) && !this.closing)
+          this.recordResult(t, diff)
+      } catch {
+        // An unavailable checkout or unexpected Git state still needs attention.
+      }
     }
   }
   private finishExample(t: Task) {
@@ -110,6 +174,74 @@ export class Engine {
   private working(id: string) {
     return this.state.tasks.some((t) => t.agent === id && t.status === 'running')
   }
+  private async refreshProfile(p: Profile) {
+    p.quota = undefined
+    p.quotaError = undefined
+    try {
+      p.models = await listModels(this.home(p), p.runner)
+      p.error = undefined
+      try {
+        p.quota = await readQuota(this.home(p), p.runner)
+      } catch (e) {
+        p.quotaError = message(e)
+      }
+    } catch (e) {
+      p.error = message(e)
+      p.models = []
+    }
+    p.checkedAt = Date.now()
+  }
+
+  private startBrowserLogin(p: Profile) {
+    const release = lock(this.home(p), 'agent')
+    this.busy.add(p.id)
+    const controller = new AbortController()
+    const status: { mode: 'browser'; waiting: boolean; error?: string; checked?: boolean } = {
+      mode: 'browser',
+      waiting: true,
+    }
+    const timer = setTimeout(() => controller.abort('timeout'), 600000)
+    timer.unref()
+    // A previous check must not make a replacement login look successful.
+    p.checkedAt = undefined
+    p.error = p.quota = p.quotaError = undefined
+    p.models = []
+    const done = (async () => {
+      try {
+        this.persist()
+        await browserLogin(this.home(p), controller.signal)
+        controller.signal.throwIfAborted()
+        // Finish even if the user closes the inspector or reloads the tab.
+        await this.refreshProfile(p)
+        controller.signal.throwIfAborted()
+        status.checked = true
+        status.error = p.error
+      } catch (error) {
+        const cancelled = controller.signal.aborted
+        status.error = cancelled
+          ? controller.signal.reason === 'timeout'
+            ? 'Google sign-in timed out. Try again.'
+            : undefined
+          : message(error)
+        p.checkedAt = undefined
+        p.models = []
+        p.quota = p.quotaError = undefined
+        p.error = status.error
+      } finally {
+        clearTimeout(timer)
+        release()
+        this.busy.delete(p.id)
+        status.waiting = false
+        this.update()
+      }
+    })()
+    this.browserJobs.set(p.id, { controller, done, status })
+    void done.catch(() => {
+      status.error = 'Could not save the sign-in status. Check your data folder.'
+    })
+    return { mode: status.mode }
+  }
+
   private canDispatch(id: string) {
     const worker = this.state.profiles.find((p) => p.id === id)
     return Boolean(worker?.checkedAt && !worker.error && !worker.paused && !this.busy.has(id))
@@ -153,6 +285,24 @@ export class Engine {
       return {}
     }
     if (name === 'doctor') return healthCheck(s.demo)
+    if (name === 'docker-status') {
+      if (s.demo) return { state: 'ready', detail: 'Simulated', canStart: false }
+      return this.host.dockerStatus()
+    }
+    if (name === 'start-docker') {
+      if (s.demo || data.confirmed !== true) throw new Error('Confirm starting Docker Desktop first.')
+      if (this.busy.has('start-docker')) throw new Error('Docker Desktop is already starting.')
+      this.busy.add('start-docker')
+      try {
+        const report = await this.host.dockerStatus()
+        if (report.state === 'ready') return { starting: false }
+        if (!report.canStart) throw new Error(report.hint || report.detail)
+        await this.host.startDockerDesktop()
+        return { starting: true }
+      } finally {
+        this.busy.delete('start-docker')
+      }
+    }
     if (name === 'install-cli') {
       if (s.demo) throw new Error('Installation is disabled in the demo.')
       if (data.confirmed !== true) throw new Error('Confirm the Antigravity CLI download first.')
@@ -160,8 +310,12 @@ export class Engine {
       this.busy.add('install-cli')
       try {
         await installCli(this.root)
-        const restart = process.env.AGYSWARM_AGY_BIN !== managedPath(this.root)
-        return { installed: true, restart }
+        process.env.AGYSWARM_AGY_BIN ??= managedPath(this.root)
+        if (process.env.AGYSWARM_AGY_BIN !== managedPath(this.root))
+          throw new Error(
+            'Installed, but AGYSWARM_AGY_BIN selects a different CLI. Remove the override and restart to switch.',
+          )
+        return { installed: true, restart: false }
       } finally {
         this.busy.delete('install-cli')
       }
@@ -177,6 +331,7 @@ export class Engine {
       const project = s.projects.find((p) => p.root === root)
       if (project) {
         Object.assign(project, info)
+        await this.refreshEmptyReviews(project)
         this.persist()
         return project
       }
@@ -188,6 +343,7 @@ export class Engine {
     if (name === 'inspect') {
       const p = this.project(data.id)
       if (!s.demo) Object.assign(p, await inspectRepo(p.root))
+      await this.refreshEmptyReviews(p)
       this.persist()
       return p
     }
@@ -280,7 +436,16 @@ export class Engine {
         this.pump()
       }
     }
-    if (name === 'login-link') return this.links.status(this.profile(data.id).id)
+    if (name === 'login-link' || name === 'cancel-login') {
+      const { id } = this.profile(data.id)
+      const job = this.browserJobs.get(id)
+      if (name === 'login-link') return job?.status ?? this.links.status(id)
+      if (job?.status.waiting) {
+        job.controller.abort('cancelled')
+        await job.done
+      }
+      return {}
+    }
     if (['refresh', 'login', 'stop'].includes(name)) {
       const p = this.profile(data.id)
       if (s.demo) {
@@ -294,40 +459,40 @@ export class Engine {
       }
       if (this.working(p.id) || this.busy.has(p.id)) throw new Error('Wait for this agent to finish.')
       if (name === 'login') {
+        this.browserJobs.delete(p.id)
         this.links.clear(p.id)
-        const pipe = data.manual === true ? await this.links.start(p.id) : undefined
+        if (p.runner === 'native' && data.manual !== true && data.terminal !== true)
+          return this.startBrowserLogin(p)
+        const mode = data.manual === true || p.runner === 'docker' ? 'manual' : 'terminal'
+        this.busy.add(p.id)
         try {
-          await loginTerminal(p.id, this.root, pipe)
+          // Check immediately before opening PowerShell/Terminal. Docker may
+          // have stopped since the dialog was rendered.
+          if (p.runner === 'docker') await requireLinuxEngine(this.host.dockerStatus)
+          if (this.closing) throw new Error('Server is stopping.')
+          const pipe = await this.links.start(p.id, mode)
+          await this.host.loginTerminal(p.id, this.root, pipe, mode === 'manual')
+          return { mode }
         } catch (e) {
           this.links.clear(p.id)
           throw e
+        } finally {
+          this.busy.delete(p.id)
         }
-        return {}
       }
       const release = lock(this.home(p), 'agent')
       this.busy.add(p.id)
       try {
+        if (p.runner === 'docker') await requireLinuxEngine(this.host.dockerStatus)
         if (name === 'stop') {
           if (p.runner !== 'docker') throw new Error('Only Docker profiles have a container to stop.')
           await stopDocker(this.home(p))
           p.checkedAt = undefined
-          p.quota = undefined
+          p.models = []
+          p.error = p.quotaError = p.quota = undefined
         } else {
-          p.quota = undefined
-          p.quotaError = undefined
-          try {
-            p.models = await listModels(this.home(p), p.runner)
-            p.error = undefined
-            try {
-              p.quota = await readQuota(this.home(p), p.runner)
-            } catch (e) {
-              p.quotaError = message(e)
-            }
-          } catch (e) {
-            p.error = message(e)
-            p.models = []
-          }
-          p.checkedAt = Date.now()
+          this.browserJobs.delete(p.id)
+          await this.refreshProfile(p)
         }
         return p
       } finally {
@@ -474,8 +639,15 @@ export class Engine {
     if (name === 'diff') {
       if (s.demo) return sampleDiff(t)
       if (!t.tree || t.cleanup) throw new Error('No checkout is available for this task.')
+      const turn = last(t)
       const diff = await diffWorktree(t.tree)
-      if (t.status === 'review') this.reviewed.set(t.id, diff.snapshot!)
+      if (t.status === 'review' && turn === last(t) && !this.busy.has(t.id)) {
+        if (t.changes?.files === 0 || !diff.files.length) {
+          this.recordResult(t, diff)
+          this.persist()
+        }
+        if (t.status === 'review') this.reviewed.set(t.id, diff.snapshot!)
+      }
       return diff
     }
     if (['queued', 'running'].includes(t.status)) throw new Error('Wait for this task to finish.')
@@ -494,7 +666,19 @@ export class Engine {
         this.busy.delete(t.id)
       }
     }
-    if (t.status === 'done') throw new Error('This task is already closed.')
+    if (
+      t.status === 'done' &&
+      !(
+        name === 'follow' &&
+        t.noChanges &&
+        t.tree &&
+        !t.message &&
+        !t.cleanup &&
+        !t.superseded &&
+        !this.hasDependents(t)
+      )
+    )
+      throw new Error('This task is already closed.')
     if (name === 'follow') {
       if (t.access === 'full' && data.confirmedFullAccess !== true)
         throw new Error('Confirm full access for this turn.')
@@ -502,18 +686,21 @@ export class Engine {
       if (
         t.dependsOn.some((id) => {
           const d = byId(s.tasks, id)
-          return d.status === 'done' && !d.commit
+          return d.status === 'done' && !satisfied(d)
         })
       )
         throw new Error('A dependency closed without merging. Create a new task.')
-      const prompt = field(data.prompt, 'instructions', 16000, true) || last(t).prompt
+      const prompt = field(data.prompt, 'instructions', 16000, t.status !== 'done') || last(t).prompt
       this.reviewed.delete(t.id)
       t.turns.push({ prompt, model: last(t).model, text: '' })
       t.status = 'queued'
+      t.noChanges = undefined
+      t.changes = undefined
       t.proposal = undefined
       t.planError = undefined
       t.activity = ''
     } else if (name === 'finish') {
+      t.noChanges = undefined
       t.status = 'done'
       const closed = new Set([t.id])
       for (let n = 0; n < closed.size; n++) {
@@ -541,13 +728,24 @@ export class Engine {
       try {
         if (!s.demo && !t.tree) throw new Error('No checkout available.')
         const expected = this.reviewed.get(t.id)
-        if (!s.demo && (!expected || expected !== (await diffWorktree(t.tree!)).snapshot))
-          throw new Error('Open the latest changes before applying this task.')
-        t.commit = s.demo ? 'sample' : await applyWorktree(t.tree!, expected)
+        if (!s.demo) {
+          const current = expected && (await diffWorktree(t.tree!))
+          if (!current || expected !== current.snapshot || (t.noChanges && !current.unchanged)) {
+            this.reviewed.delete(t.id)
+            throw new Error('Open the latest changes before applying this task.')
+          }
+          if (!t.noChanges && !current.files.length)
+            throw new Error('The preview is empty. Check for staged changes or commits in the checkout.')
+        }
+        // Confirming a clean prerequisite releases its dependents without
+        // writing to either checkout or inventing a merge commit.
+        if (!t.noChanges) {
+          t.commit = s.demo ? 'sample' : await applyWorktree(t.tree!, expected)
+          const proj = this.project(t.project)
+          if (!s.demo) Object.assign(proj, await inspectRepo(proj.root).catch(() => ({ base: t.commit })))
+        }
         this.reviewed.delete(t.id)
         t.status = 'done'
-        const proj = this.project(t.project)
-        if (!s.demo) Object.assign(proj, await inspectRepo(proj.root).catch(() => ({ base: t.commit })))
       } finally {
         this.busy.delete(t.id)
       }
@@ -573,12 +771,7 @@ export class Engine {
     }
     for (const t of this.state.tasks) {
       if (t.status !== 'queued' || !this.canDispatch(t.agent) || this.working(t.agent)) continue
-      if (
-        !t.dependsOn.every((id) =>
-          this.state.tasks.some((d) => d.id === id && d.status === 'done' && d.commit),
-        )
-      )
-        continue
+      if (!t.dependsOn.every((id) => this.state.tasks.some((d) => d.id === id && satisfied(d)))) continue
       t.status = 'running'
       last(t).startedAt = Date.now()
       t.activity = 'Preparing checkout'
@@ -666,7 +859,13 @@ export class Engine {
                 !other.cleanup &&
                 !other.superseded,
             )
-          if (prior?.tree && (t.mode === 'plan' ? prior.tree.base === base : prior.status === 'review')) {
+          if (
+            prior?.tree &&
+            (t.mode === 'plan'
+              ? prior.tree.base === base
+              : prior.status === 'review' ||
+                (prior.status === 'done' && prior.noChanges && prior.tree.base === base))
+          ) {
             if (this.busy.has(prior.id)) throw new Error('Finish reviewing the previous turn, then retry.')
             // Validate against the checkout's actual base before transferring review ownership.
             if (t.files?.length) {
@@ -746,12 +945,12 @@ export class Engine {
           t.planError = message(e)
         }
       }
-      if (!t.message || t.mode === 'accept-edits') {
+      if (s.demo && t.message && t.mode === 'plan') t.status = 'done'
+      else {
         const diff = s.demo ? sampleDiff(t) : await diffWorktree(t.tree!)
-        t.changes = { added: diff.added, removed: diff.removed, files: diff.files.length }
+        signal.throwIfAborted()
+        this.recordResult(t, diff)
       }
-      signal.throwIfAborted()
-      t.status = t.message && t.mode === 'plan' ? 'done' : 'review'
     } catch (e) {
       t.status = signal.aborted ? 'cancelled' : 'failed'
       turn.error = signal.aborted ? 'Stopped by user' : message(e).slice(-1800)
@@ -767,7 +966,10 @@ export class Engine {
   async close() {
     this.closing = true
     this.links.close()
+    const jobs = [...this.browserJobs.values()]
+    for (const job of jobs) job.controller.abort('shutdown')
     for (const a of this.active.values()) a.controller.abort()
+    await Promise.allSettled(jobs.map((job) => job.done))
     await this.idle()
     clearTimeout(this.timer)
     this.persist()

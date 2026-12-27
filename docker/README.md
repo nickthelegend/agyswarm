@@ -17,6 +17,9 @@ Closing the dashboard leaves the worker available. Use the session’s stop acti
 
 ## Troubleshooting
 
+- **Docker Desktop Linux engine is offline** — Open the affected worker and choose **Start Docker Desktop**, or start Docker Desktop yourself. Wait for the Linux engine, then retry sign-in. If Windows containers are active, use [Switch to Linux containers](https://docs.docker.com/desktop/setup/install/windows-install/#windows-containers) in the Docker Desktop menu first. A missing `dockerDesktopLinuxEngine` pipe means that endpoint is unreachable. Check the selected Docker context if Docker is already running. AgySwarm does not switch contexts, reset Docker or change container modes.
+- **Only one account needed** — Choose **Use this computer** to select or add a native worker. Your Docker worker and its volume stay separate.
+
 - **Mount denied or read-only checkout** — Check [Docker Desktop file sharing](https://docs.docker.com/desktop/settings-and-maintenance/settings/) for the AgySwarm data folder and confirm the local user can write to it. Use a local Docker context.
 - **Missing build tool** — The Linux image includes Git, Node and npm. Add project-specific tools to the Dockerfile if necessary, then stop the profile and sign in again to rebuild.
 - **Linux CI** — With Node 22.18+ and Docker Engine installed, run `bash docker/smoke.sh` from the source checkout. This builds the image, then exercises the keyring and task mount twice with networking disabled, using two disposable profiles. It requires no Google account.

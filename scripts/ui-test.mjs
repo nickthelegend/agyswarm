@@ -24,14 +24,117 @@ git('config', 'commit.gpgsign', 'false')
 writeFileSync(join(repo, 'app.txt'), 'initial\n')
 git('add', '.')
 git('commit', '-qm', 'initial')
+const greetingReply = 'Hello! What would you like to work on?'
 const fixture = async (options) => {
-  if (options.mode === 'accept-edits') writeFileSync(join(options.cwd, 'app.txt'), 'updated\n')
-  options.onEvent({
-    type: 'text',
-    text: options.mode === 'plan' ? 'Here is my test response.' : 'Edited app.txt.',
-  })
+  let text = 'Here is my test response.'
+  if (options.mode === 'accept-edits') {
+    if (options.prompt === 'hello') text = greetingReply
+    else {
+      writeFileSync(join(options.cwd, 'app.txt'), 'updated\n')
+      text = 'Edited app.txt.'
+    }
+  }
+  options.onEvent({ type: 'text', text })
   options.onEvent({ type: 'usage', input: 27, output: 18, total: 45 })
 }
+const googleLink = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=example&state=example'
+
+// Intercept every sign-in action before adding an account, including the automatic
+// native refresh. The UI only learns of success when it checks the worker again.
+async function mockLogin(page, engine, mode) {
+  let waiting = false
+  let signedIn = false
+  const account = (route) => {
+    const profile = engine.state.profiles[0]
+    assert.equal(route.request().method(), 'POST')
+    assert.equal(route.request().postDataJSON().id, profile.id)
+    return profile
+  }
+  const refresh = (profile) =>
+    Object.assign(profile, {
+      checkedAt: Date.now(),
+      models: signedIn ? ['test-model'] : [],
+      error: signedIn ? undefined : 'Not signed in.',
+    })
+  await page.route('**/api/login', (route) => {
+    account(route)
+    const body = route.request().postDataJSON()
+    assert.equal(body.manual === true, mode === 'manual')
+    assert.ok(!body.terminal)
+    waiting = true
+    return route.fulfill({ json: { mode } })
+  })
+  await page.route('**/api/login-link', (route) => {
+    const profile = account(route)
+    if (signedIn && mode === 'browser') {
+      // Native sign-in checks the models in the background before reporting success.
+      refresh(profile)
+      return route.fulfill({ json: { mode, waiting: false, checked: true } })
+    }
+    const url = waiting && mode === 'manual' ? googleLink : undefined
+    return route.fulfill({ json: { waiting, mode: waiting ? mode : undefined, url } })
+  })
+  await page.route('**/api/cancel-login', (route) => {
+    account(route)
+    assert.equal(mode, 'browser')
+    assert.ok(waiting)
+    waiting = false
+    return route.fulfill({ json: {} })
+  })
+  await page.route('**/api/refresh', (route) => route.fulfill({ json: refresh(account(route)) }))
+  return () => {
+    assert.ok(waiting)
+    waiting = false
+    signedIn = true
+  }
+}
+
+// The worker form can reach Docker before the profile exists. Install both
+// routes before navigation so these checks never touch the host's Docker engine.
+async function mockDocker(page, engine) {
+  let started = false
+  let ready = false
+  const hasWorker = () => engine.state.profiles.some((profile) => profile.runner === 'docker')
+  await page.route('**/api/docker-status', (route) => {
+    assert.equal(route.request().method(), 'POST')
+    ready = started
+    const status =
+      hasWorker() && !ready
+        ? {
+            state: 'stopped',
+            detail: 'Docker Desktop Linux engine is offline',
+            hint: 'Start Docker Desktop in Linux container mode. Wait for the engine to run, then check again.',
+            canStart: true,
+          }
+        : { state: 'ready', detail: 'linux 29.5.2', canStart: false }
+    return route.fulfill({ json: status })
+  })
+  await page.route('**/api/start-docker', (route) => {
+    assert.equal(route.request().method(), 'POST')
+    assert.deepEqual(route.request().postDataJSON(), { confirmed: true })
+    assert.ok(hasWorker() && !started)
+    started = true
+    return route.fulfill({ json: { starting: true } })
+  })
+  page.on('request', (request) => {
+    if (request.url().endsWith('/api/login') && hasWorker() && !ready)
+      errors.push('Login attempted before Docker reported a ready Linux engine')
+  })
+}
+
+async function addDockerWorker(page, button, engine) {
+  const finishLogin = await mockLogin(page, engine, 'manual')
+  await page.getByLabel('Worker name').fill('Isolated')
+  await page.getByText('Separate worker', { exact: true }).click()
+  await button('Add worker account').click()
+  await button('Start Docker Desktop').waitFor()
+  await page.getByText('Docker Desktop Linux engine is offline', { exact: true }).waitFor()
+  assert.equal(engine.state.profiles[0].runner, 'docker')
+  const login = button('Get Google sign-in link')
+  assert.ok(!(await login.isVisible()) || (await login.isDisabled()))
+  return finishLogin
+}
+
 async function visit(width, data, scenario) {
   const engine = new Engine(join(tmp, 'settings'), data, fixture)
   const app = await serve(engine)
@@ -48,6 +151,7 @@ async function visit(width, data, scenario) {
     if (shots) await page.screenshot({ path: join(shots, name + '-' + width + '.png') })
   }
   try {
+    if (!data.demo) await mockDocker(page, engine)
     await page.goto(app.url)
     await scenario({ page, button, capture, engine })
     assert.equal(new URL(page.url()).hash, '')
@@ -103,7 +207,6 @@ try {
       await button('Check again').click()
       await page.getByText(/linux 29.5.2/).waitFor()
       await page.keyboard.press('Escape')
-      if (width === 390) return
       await page.getByLabel('Or enter its full path').fill(repo)
       await page.route(
         '**/api/project',
@@ -113,13 +216,17 @@ try {
       await button('Open').click()
       await page.getByText('Read-only test workspace').waitFor()
       await button('Open').click()
-      await page.getByLabel('Worker name').fill('Isolated')
-      await page.getByText('Separate worker', { exact: true }).click()
-      await button('Add worker account').click()
-      await button('Sign in').waitFor()
-      assert.equal(engine.state.profiles[0].runner, 'docker')
+      const finishLogin = await addDockerWorker(page, button, engine)
+      await capture('docker-stopped')
+      await Promise.all([
+        page.waitForResponse('**/api/start-docker'),
+        page.waitForResponse('**/api/docker-status'),
+        button('Start Docker Desktop').click(),
+      ])
+      await page
+        .getByRole('button', { name: 'Get Google sign-in link', exact: true, disabled: false })
+        .waitFor()
       await capture('connect')
-      const example = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=example&state=example'
       await page.evaluate(() =>
         Object.defineProperty(navigator, 'clipboard', {
           value: {
@@ -129,23 +236,52 @@ try {
           },
         }),
       )
-      await page.route('**/api/login', (route) => route.fulfill({ json: {} }))
-      await page.route('**/api/login-link', (route) =>
-        route.fulfill({ json: { waiting: true, url: example } }),
-      )
-      await button('Use another browser').click()
+      await button('Get Google sign-in link').click()
       await button('Copy Google link').click()
       await button('Link copied').waitFor()
-      assert.equal(await page.evaluate(() => window.testCopied), example)
-      assert.ok(!JSON.stringify(engine.state).includes(example))
+      assert.equal(await page.evaluate(() => window.testCopied), googleLink)
+      assert.equal(
+        await page.getByRole('link', { name: 'Open Google sign-in' }).getAttribute('href'),
+        googleLink,
+      )
+      assert.ok(!JSON.stringify(engine.state).includes(googleLink))
       await button('Stop waiting').click()
-      // Simulate a successful sign-in, keeping the same actual app and transport.
-      Object.assign(engine.state.profiles[0], { checkedAt: Date.now(), models: ['test-model'] })
+      await button('Link copied').waitFor({ state: 'hidden' })
+      finishLogin()
+      await button('Check sign-in').click()
+      await button('Start chatting').waitFor()
+      await button('Open board').waitFor()
+      await page.getByRole('heading', { name: 'Isolated is connected' }).waitFor()
+      await page.getByText('1 model', { exact: true }).waitFor()
+      await capture('connected')
+      await button('Start chatting').click()
+      await button('Access: Plan').waitFor()
+      await page.getByLabel('Message', { exact: true }).fill('hello')
+      await button('Send message').click()
+      const replies = page.getByText('Here is my test response.', { exact: true })
+      await replies.waitFor()
+      await engine.idle()
+      const greeting = engine.state.messages.find(
+        (message) => message.sender === 'user' && message.text === 'hello',
+      )
+      assert.ok(greeting)
+      const chatTask = engine.state.tasks.find((task) => task.message === greeting.id)
+      assert.equal(chatTask?.mode, 'plan')
+      assert.equal(chatTask.status, 'done')
+      await page.reload()
+      await page.getByText('hello', { exact: true }).waitFor()
+      await replies.waitFor()
+      await capture('first-chat')
+      await button('Board').click()
+      await page.getByPlaceholder('Describe the change').waitFor()
+      assert.equal(await page.getByText('hello', { exact: true }).count(), 0)
+      if (width === 390) return
       await page.getByPlaceholder('Describe the change').fill('Update the sample')
       await page.getByLabel('Model for Isolated').selectOption('test-model')
       await button('Start task').click()
       await page.getByText('Edited app.txt.', { exact: true }).waitFor()
-      assert.equal(engine.state.tasks[0].turns[0].model, 'test-model')
+      const edit = engine.state.tasks.find((task) => task.title === 'Update the sample')
+      assert.equal(edit?.turns[0].model, 'test-model')
       assert.equal(readFileSync(join(repo, 'app.txt'), 'utf8'), 'initial\n')
       await capture('task')
       await button('Close details').click()
@@ -164,10 +300,10 @@ try {
       // Git for Windows may check the reviewed change out as CRLF.
       assert.match(readFileSync(join(repo, 'app.txt'), 'utf8'), /^updated\r?\n$/)
       await button('Close details').click()
-      await button('Thread').click()
+      await button('Chat').click()
       await page.getByLabel('Message', { exact: true }).fill('What changed?')
       await button('Send message').click()
-      await page.getByText('Here is my test response.', { exact: true }).waitFor()
+      await replies.nth(1).waitFor()
       await button('Board').click()
       await button('Pause queue').click()
       await button('Resume queue').waitFor()
@@ -185,6 +321,85 @@ try {
         document.querySelector('.card.queued')?.textContent?.includes('Updated priority'),
       )
       assert.equal(engine.state.tasks.find((t) => t.status === 'queued').title, 'Updated priority')
+    })
+    await visit(width, emptyState(), async ({ page, button, engine }) => {
+      await page.getByLabel('Or enter its full path').fill(repo)
+      await button('Open').click()
+      await addDockerWorker(page, button, engine)
+      const saved = structuredClone(engine.state.profiles)
+      await button('Use this computer').click()
+      await page.getByLabel('Worker name').waitFor()
+      assert.ok(await page.getByRole('radio', { name: /^This computer/ }).isChecked())
+      assert.deepEqual(engine.state.profiles, saved)
+    })
+    await visit(width, emptyState(), async ({ page, button, capture, engine }) => {
+      const finishLogin = await mockLogin(page, engine, 'browser')
+      await page.getByLabel('Or enter its full path').fill(repo)
+      await button('Open').click()
+      await page.getByLabel('Worker name').fill('Local')
+      await page.getByText('This computer', { exact: true }).click()
+      await button('Add worker account').click()
+      const signIn = button('Sign in with Google')
+      await signIn.waitFor()
+      assert.equal(engine.state.profiles[0].runner, 'native')
+      await signIn.click()
+      const cancel = button('Cancel sign-in')
+      await cancel.waitFor()
+      await page.getByText('Waiting for Google', { exact: true }).waitFor()
+      await capture('native-waiting')
+      // Reattach on reload, then exercise cancellation and a fresh browser login.
+      await page.reload()
+      await Promise.all([page.waitForResponse('**/api/cancel-login'), cancel.click()])
+      await signIn.waitFor()
+      assert.equal(await button('Start chatting').count(), 0)
+      await Promise.all([page.waitForResponse('**/api/login-link'), signIn.click()])
+      await cancel.waitFor()
+      finishLogin()
+      await button('Start chatting').waitFor()
+      assert.deepEqual(engine.state.profiles[0].models, ['test-model'])
+      await button('Open board').click()
+      await page.getByPlaceholder('Describe the change').waitFor()
+      await capture('first-board')
+      await page.reload()
+      await page.getByPlaceholder('Describe the change').waitFor()
+      await button('Chat').click()
+      await page.getByLabel('Message', { exact: true }).waitFor()
+
+      // Launching from the modal should open the response, even without a patch.
+      await button(/^New task/)
+        .first()
+        .click()
+      const dialog = page.getByRole('dialog')
+      await dialog.getByPlaceholder('Describe the change').fill('hello')
+      await dialog.getByRole('button', { name: 'Start task' }).click()
+      const reply = page.locator('.inspector').getByText(greetingReply, { exact: true })
+      await reply.waitFor()
+      await engine.idle()
+      const task = engine.state.tasks.find((item) => item.title === 'hello')
+      assert.equal(task?.status, 'done')
+      assert.equal(task.noChanges, true)
+      assert.equal(task.changes.files, 0)
+      assert.ok(!task.commit)
+      await button('Close details').click()
+      const preview = page.locator('.card.done').filter({ hasText: greetingReply })
+      if (width === 390) await button(/^Done\s*1$/).click()
+      await preview.getByText('No file changes', { exact: true }).waitFor()
+      await capture('no-changes')
+
+      // Earlier versions left these same clean checkouts in Needs you. Opening
+      // the project should inspect the original worktree and recover the reply.
+      task.status = 'review'
+      delete task.noChanges
+      await Promise.all([page.waitForResponse('**/api/inspect'), page.reload()])
+      // Opening the modal did not change the user's explicit Chat preference.
+      await page.getByLabel('Message', { exact: true }).waitFor()
+      await button('Board').click()
+      if (width === 390) await button(/^Done\s*1$/).click()
+      await preview.click()
+      await reply.waitFor()
+      assert.equal(task.status, 'done')
+      assert.equal(task.noChanges, true)
+      assert.equal(await button('Review changes').count(), 0)
     })
     await visit(width, sampleState(), async ({ page, button, capture, engine }) => {
       await page.getByText('Update sidebar navigation states', { exact: true }).first().waitFor()
@@ -207,7 +422,7 @@ try {
       assert.ok(await button('Draft plan').isEnabled())
       await capture('launch')
       await page.keyboard.press('Escape')
-      await button('Thread').click()
+      await button('Chat').click()
       await page.getByText('What should we prioritize before the next release?').waitFor()
       await capture('thread')
       await button('Find in chat').click()
@@ -305,7 +520,7 @@ try {
       text: 'Message ' + i,
     })
   await visit(320, longChat, async ({ page, button, capture }) => {
-    await button('Thread').click()
+    await button('Chat').click()
     await page.getByText('Message 104', { exact: true }).waitFor()
     await button('Find in chat').click()
     await page.locator('#chat-find-input').fill('prioritize')

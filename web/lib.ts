@@ -24,11 +24,13 @@ export const onBoard = (state: State, project: string) =>
       task.project === project && (!task.message || (task.mode === 'accept-edits' && !task.superseded)),
   )
 
-export const isReady = (profile: Profile) => Boolean(profile.checkedAt) && !profile.error
+export const isReady = (profile: Profile) =>
+  Boolean(profile.checkedAt) && !profile.error && profile.models.length > 0
 
 export function statusLabel(task: Task): string {
   if (task.status === 'failed') return 'Failed'
   if (task.status === 'review') {
+    if (task.noChanges) return 'Waiting for approval'
     if (task.planError) return 'Plan needs attention'
     if (task.proposal?.length) return 'Plan ready'
     return task.mode === 'plan' ? 'Research ready' : 'Ready to review'
@@ -41,6 +43,21 @@ export const modelOf = (task: Task) => lastTurn(task)?.model || 'CLI default'
 
 export function errorOf(task: Task): string | undefined {
   return task.planError || (task.status === 'failed' ? lastTurn(task)?.error || task.activity : undefined)
+}
+
+/** With no diff to open, the reply is the result. Returns its opening words as plain text. */
+export function responseOf(task: Task): string {
+  if (task.status !== 'done' && task.status !== 'review') return ''
+  if (task.changes?.files !== 0 || task.commit) return ''
+  // A swarm lead answers in JSON, which the plan already shows.
+  if (task.planError || task.proposal?.length || (task.workers?.length ?? 0) > 1) return ''
+  const text = (lastTurn(task)?.text ?? '')
+    .replace(/^\s*```.*$/gm, '')
+    .replace(/^\s*#{1,6}\s+/gm, '')
+    .replace(/\*\*|`/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return text.length > 240 ? text.slice(0, 240).trimEnd() + '…' : text
 }
 
 const short = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })

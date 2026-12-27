@@ -6,7 +6,14 @@ import { call, notify, useAction } from './api.js'
 import { CopyLine, Dialog, Problem, Spinner } from './ui.js'
 import './health.css'
 
-type Tool = { id: 'git' | 'agy' | 'docker'; name: string; ok: boolean; detail: string; hint?: string }
+type Tool = {
+  id: 'git' | 'agy' | 'docker'
+  name: string
+  ok: boolean
+  detail: string
+  hint?: string
+  terminalOnly?: boolean
+}
 type Report = { checks: Tool[]; demo: boolean; installSupported: boolean }
 type Installed = { installed: true; restart: boolean }
 
@@ -186,7 +193,7 @@ function ToolRow(props: {
             {done}
           </p>
         )}
-        {tool.id === 'agy' && !tool.ok && !restart && (
+        {tool.id === 'agy' && (!tool.ok || tool.terminalOnly) && !restart && (
           <Install supported={props.installSupported} demo={demo} onDone={finish} />
         )}
       </div>

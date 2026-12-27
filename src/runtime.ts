@@ -8,6 +8,7 @@ import { mkdir, mkdtemp, chmod, rename, rm } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
 import { promisify } from 'node:util'
 import { pipeline } from 'node:stream/promises'
+import { dockerStatus } from './docker-health.js'
 import { agyBin } from './agy.js'
 const exec = promisify(execFile)
 const version = '1.6.4'
@@ -92,7 +93,7 @@ export async function installCli(root: string) {
 }
 
 export type CheckId = 'git' | 'agy' | 'docker'
-type Check = { id: CheckId; name: string; ok: boolean; detail: string; hint?: string }
+type Check = { id: CheckId; name: string; ok: boolean; detail: string; hint?: string; terminalOnly?: boolean }
 type Probe = (bin: string, args: string[]) => Promise<string>
 const runProbe: Probe = async (bin, args) => {
   const { stdout, stderr } = await exec(bin, args, { windowsHide: true, timeout: 9000, maxBuffer: 65536 })
@@ -132,11 +133,10 @@ export async function healthCheck(demo = false, probe: Probe = runProbe, resolve
       }
       try {
         if (item.id === 'docker') {
-          const output = await probe('docker', ['info', '--format', '{{.OSType}} {{.ServerVersion}}'])
-          const match = /^(linux|windows) (\d+\.\d+(?:\.\d+)?)/im.exec(output)
-          if (!match) return
-          item.detail = match[1] + ' ' + match[2]
-          item.ok = match[1].toLowerCase() === 'linux'
+          const report = await dockerStatus(probe)
+          item.ok = report.state === 'ready'
+          item.detail = report.detail
+          item.hint = report.hint
         } else {
           const native = item.id === 'agy'
           const bin = native ? resolveAgy() : 'git'
@@ -152,6 +152,7 @@ export async function healthCheck(demo = false, probe: Probe = runProbe, resolve
               help.includes('--output-format')
             if (!item.ok) item.hint = 'Update Antigravity CLI to use streaming chat.'
             else if (!/^\s*login\s/m.test(help)) {
+              item.terminalOnly = true
               item.detail += ' · Terminal sign-in only'
               item.hint = 'Update Antigravity CLI to copy Google links.'
               return

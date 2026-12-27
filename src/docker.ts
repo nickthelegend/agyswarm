@@ -1,5 +1,6 @@
 // Each profile owns a Linux Secret Service session. Only this profile's task
 // clones are bind-mounted. Docker Desktop runs the same Linux image on Mac/Win.
+import { dockerStatus } from './docker-health.js'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, realpathSync } from 'node:fs'
@@ -104,7 +105,9 @@ async function docker(args: string[], terminal = false): Promise<string> {
       else
         reject(
           new Error(
-            err.trim() || 'Docker ' + args[0] + ' failed. Check Docker Desktop and the terminal output.',
+            /dockerDesktopLinuxEngine|connect to the docker (daemon|api)/i.test(err)
+              ? 'Docker’s Linux engine disconnected. Start Docker Desktop, then retry this worker.'
+              : err.trim() || 'Docker ' + args[0] + ' failed. Check Docker Desktop and the terminal output.',
           ),
         )
     })
@@ -124,7 +127,13 @@ async function running(name: string) {
   return Boolean(owner)
 }
 
+export async function requireLinuxEngine(probe = dockerStatus) {
+  const status = await probe()
+  if (status.state !== 'ready') throw new Error([status.detail, status.hint].filter(Boolean).join('. '))
+}
+
 export async function prepareDocker(home: string) {
+  await requireLinuxEngine()
   if (!process.stdin.isTTY || !process.stdout.isTTY)
     throw new Error('Unlock Docker profiles in an interactive terminal.')
   const name = nameFor(home)

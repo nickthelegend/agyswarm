@@ -114,7 +114,7 @@ test('pause prevents dispatch, a native session runs one task at a time, and bot
   assert.equal(task(c).status, 'queued')
   await action('pause', { paused: false })
   await engine.idle()
-  assert.equal(task(c).status, 'review')
+  assert.equal(task(c).status, 'done')
   assert.equal(task(c).turns[0].text, 'Finished')
   assert.equal(calls.length, 2)
   assert.notEqual(calls[0].cwd, calls[1].cwd)
@@ -177,9 +177,8 @@ test('a failed run keeps its partial output and can be retried without approving
   assert.equal(calls.length, 2)
   assert.equal(calls[1].mode, 'plan')
   assert.equal(calls[1].cwd, calls[0].cwd)
-  assert.equal(task(id).status, 'review')
-  await action('finish', { id })
   assert.equal(task(id).status, 'done')
+  assert.equal(task(id).noChanges, true)
   assert.equal(task(id).commit, undefined)
 })
 
@@ -444,7 +443,8 @@ test('full access requires confirmation for every send or retry and never carrie
   await action('follow', { id: task.id, confirmedFullAccess: true })
   await engine.idle()
   assert.equal(calls[1].fullAccess, true)
-  assert.equal(task.status, 'review')
+  assert.equal(task.status, 'done')
+  assert.equal(task.noChanges, true)
   await assert.rejects(action('chat', chat), /Confirm full access/)
   await action('chat', { ...chat, access: 'edit' })
   await engine.idle()
@@ -575,8 +575,8 @@ test('a worker pause persists, finishes active work and resumes independently of
     release()
   }
   await engine.idle()
-  assert.equal(task(active).status, 'review')
-  assert.equal(task(other).status, 'review')
+  assert.equal(task(active).status, 'done')
+  assert.equal(task(other).status, 'done')
   assert.equal(task(waiting).status, 'queued')
   await action('pause', { paused: true })
   await action('worker-pause', { id, paused: false })
@@ -584,7 +584,7 @@ test('a worker pause persists, finishes active work and resumes independently of
   assert.equal(task(waiting).status, 'queued')
   await action('pause', { paused: false })
   await engine.idle()
-  assert.equal(task(waiting).status, 'review')
+  assert.equal(task(waiting).status, 'done')
   assert.deepEqual(
     calls.map((call) => call.prompt),
     ['Already working', 'Other account', 'Wait for this worker'],
@@ -638,7 +638,7 @@ test('reassignment validates the entire edit and updates only inferred titles on
   assert.equal(calls[0].prompt, edit.prompt)
   await assert.rejects(action('reassign', edit))
   await action('pause', { paused: true })
-  await action('follow', { id })
+  await action('follow', { id, prompt: 'Follow up' })
   await assert.rejects(action('reassign', edit))
   const swarm = await launch('Coordinate', 'swarm', [first, second])
   await assert.rejects(action('reassign', { ...edit, id: swarm }))
@@ -729,11 +729,175 @@ test('stopped and failed profiles retain queued work until the account is ready 
   failed.error = undefined
   await action('worker-pause', { id: first.agent, paused: false })
   await engine.idle()
-  assert.equal(task(one).status, 'review')
+  assert.equal(task(one).status, 'done')
   assert.equal(task(two).status, 'queued')
   stopped.checkedAt = Date.now()
   await action('worker-pause', { id: second.agent, paused: false })
   await engine.idle()
-  assert.equal(task(two).status, 'review')
+  assert.equal(task(two).status, 'done')
   assert.deepEqual(calls, ['Refresh needed', 'Docker stopped'])
+})
+
+test('a clean task finishes without a merge and can continue in its checkout until cleanup', async (t) => {
+  const calls: AgyOptions[] = []
+  const { action, engine, launch, task, root, source } = await setup(t, async (options) => {
+    calls.push(options)
+    options.onEvent({ type: 'text', text: 'Hello!' })
+    options.onEvent({ type: 'conversation', id: 'hello-chat' })
+    if (calls.length === 2) writeFileSync(join(options.cwd, 'new.txt'), '')
+  })
+  const start = git(source, 'rev-parse', 'HEAD')
+  const id = await launch('hello')
+  await engine.idle()
+  const hello = task(id)
+  assert.equal(hello.status, 'done')
+  assert.equal(hello.noChanges, true)
+  assert.deepEqual(hello.changes, { added: 0, removed: 0, files: 0 })
+  assert.equal(hello.commit, undefined)
+  assert.equal(hello.turns[0].text, 'Hello!')
+  assert.equal(load(root).tasks[0].noChanges, true)
+  assert.ok(existsSync(calls[0].cwd))
+  await assert.rejects(action('apply', { id }))
+  await assert.rejects(action('follow', { id }))
+  await action('follow', { id, prompt: 'Now add an empty file' })
+  await engine.idle()
+  assert.equal(calls[1].conversationId, 'hello-chat')
+  assert.equal(calls[1].cwd, calls[0].cwd)
+  assert.equal(hello.noChanges, undefined)
+  assert.equal(hello.status, 'review')
+  assert.deepEqual(hello.changes, { added: 0, removed: 0, files: 1 })
+  await assert.rejects(action('apply', { id }), /latest changes/)
+  await action('finish', { id })
+  await assert.rejects(action('follow', { id, prompt: 'Reopen closed work' }))
+  const other = await launch('Another greeting')
+  await engine.idle()
+  await action('cleanup', { id: other })
+  await assert.rejects(action('follow', { id: other, prompt: 'Reopen a removed checkout' }))
+  assert.equal(git(source, 'rev-parse', 'HEAD'), start)
+})
+
+test('a clean edit chat continues the conversation and pending files still require review', async (t) => {
+  const calls: AgyOptions[] = []
+  const { action, engine, first, state, project } = await setup(t, async (options) => {
+    calls.push(options)
+    options.onEvent({ type: 'conversation', id: 'chat-1' })
+    if (calls.length === 2) writeFileSync(join(options.cwd, 'app.txt'), 'edited\n')
+  })
+  const chat = { project, workers: [first], access: 'edit' }
+  for (const text of ['hello', 'Edit app.txt', 'Explain your change']) {
+    await action('chat', { ...chat, text })
+    await engine.idle()
+  }
+  const [hello, edit, explanation] = state.tasks
+  assert.equal(hello.status, 'done')
+  assert.equal(hello.noChanges, true)
+  assert.equal(hello.superseded, true)
+  assert.equal(calls[1].conversationId, 'chat-1')
+  assert.equal(calls[1].cwd, calls[0].cwd)
+  assert.equal(calls[2].cwd, calls[0].cwd)
+  assert.equal(edit.superseded, true)
+  assert.equal(explanation.status, 'review')
+  assert.equal(explanation.changes?.files, 1)
+  await assert.rejects(action('cleanup', { id: hello.id }))
+  await assert.rejects(action('apply', { id: explanation.id }), /latest changes/)
+})
+
+test('a clean prerequisite requires approval and never creates a fake merge', async (t) => {
+  const { action, engine, launch, task, source } = await setup(t, async () => {})
+  const base = git(source, 'rev-parse', 'HEAD')
+  await action('pause', { paused: true })
+  const id = await launch('Check a condition')
+  const next = await launch('Use that check')
+  task(next).dependsOn = [id]
+  await action('pause', { paused: false })
+  await engine.idle()
+  assert.equal(task(id).status, 'review')
+  assert.equal(task(id).noChanges, true)
+  assert.equal(task(next).status, 'queued')
+  await assert.rejects(action('apply', { id }), /latest changes/)
+  assert.equal(((await action('diff', { id })) as TurnDiff).unchanged, true)
+  const dir = task(id).tree!.dir
+  writeFileSync(join(dir, 'app.txt'), 'later edit\n')
+  await assert.rejects(action('apply', { id }), /latest changes/)
+  assert.equal(task(next).status, 'queued')
+  git(dir, 'restore', 'app.txt')
+  await action('diff', { id })
+  await action('apply', { id })
+  await engine.idle()
+  assert.equal(task(id).status, 'done')
+  assert.equal(task(id).commit, undefined)
+  assert.equal(task(next).status, 'done')
+  assert.equal(task(next).tree!.base, base)
+  assert.equal(git(source, 'rev-parse', 'HEAD'), base)
+  await assert.rejects(action('follow', { id, prompt: 'Change an approved prerequisite' }))
+  await action('follow', { id: next, prompt: 'Continue this check' })
+  await engine.idle()
+  assert.equal(task(next).status, 'done')
+})
+
+test('a dismissed clean prerequisite still cancels its dependents', async (t) => {
+  const { action, engine, launch, task } = await setup(t, async () => {})
+  await action('pause', { paused: true })
+  const id = await launch('Check a condition')
+  const next = await launch('Use that check')
+  task(next).dependsOn = [id]
+  await action('pause', { paused: false })
+  await engine.idle()
+  await action('finish', { id })
+  assert.equal(task(id).noChanges, undefined)
+  assert.equal(task(next).status, 'cancelled')
+  await assert.rejects(action('follow', { id: next }), /dependency closed/)
+})
+
+test('commits and staged-only changes are never treated as untouched tasks', async (t) => {
+  const { action, engine, launch, task, source } = await setup(t, async ({ cwd, prompt }) => {
+    writeFileSync(join(cwd, 'app.txt'), 'new content\n')
+    git(cwd, 'add', 'app.txt')
+    if (prompt !== 'staged') git(cwd, 'commit', '-qm', 'Agent commit')
+    if (prompt !== 'committed') writeFileSync(join(cwd, 'app.txt'), 'original\n')
+  })
+  for (const prompt of ['committed', 'committed then reversed', 'staged']) {
+    const id = await launch(prompt)
+    await engine.idle()
+    assert.equal(task(id).status, 'review')
+    assert.equal(task(id).noChanges, undefined)
+    const diff = (await action('diff', { id })) as TurnDiff
+    assert.equal(diff.unchanged, false)
+    assert.equal(diff.files.length, prompt === 'committed' ? 1 : 0)
+    if (!diff.files.length) await assert.rejects(action('apply', { id }), /preview is empty/)
+    assert.equal(git(task(id).tree!.dir, 'show', ':app.txt'), 'new content')
+  }
+  assert.equal(git(source, 'show', 'HEAD:app.txt'), 'original')
+})
+
+test('refresh rechecks old clean reviews in the selected project and preserves later edits', async (t) => {
+  const { engine, launch, root, project } = await setup(t, async () => {})
+  await launch('hello')
+  await launch('Changed since the last review')
+  await launch('Missing checkout')
+  await engine.idle()
+  await engine.close()
+  const snapshot = load(root)
+  for (const item of snapshot.tasks) {
+    item.status = 'review'
+    delete item.noChanges
+  }
+  const [clean, changed, missing] = snapshot.tasks
+  writeFileSync(join(changed.tree!.dir, 'new-file'), 'preserve me\n')
+  git(missing.tree!.root, 'worktree', 'remove', missing.tree!.dir)
+  const restarted = new Engine(root, snapshot, async () => assert.fail('Unexpected model turn'))
+  try {
+    assert.equal(clean.status, 'review')
+    await restarted.action('inspect', { id: project })
+    assert.equal(clean.status, 'done')
+    assert.equal(clean.noChanges, true)
+    assert.equal(changed.status, 'review')
+    assert.equal(changed.changes?.files, 1)
+    assert.equal(missing.status, 'review')
+    assert.equal(load(root).tasks[0].status, 'done')
+    assert.equal(readFileSync(join(changed.tree!.dir, 'new-file'), 'utf8'), 'preserve me\n')
+    await assert.rejects(restarted.action('apply', { id: changed.id }), /latest changes/)
+  } finally {
+    await restarted.close()
+  }
 })

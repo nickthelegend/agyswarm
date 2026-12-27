@@ -21,6 +21,7 @@ export interface TurnDiff {
   patch: string
   truncated: boolean
   snapshot?: string
+  unchanged?: boolean
 }
 
 const run = promisify(execFile)
@@ -230,7 +231,15 @@ export async function diffWorktree(tree: Worktree): Promise<TurnDiff> {
       patch = (err.stdout ?? '').slice(0, patchLimit)
       truncated = true
     }
-    return { files, added, removed, patch, truncated, snapshot }
+    // A zero-file preview alone can hide staged work or a commit whose
+    // effects were undone locally. Only an idle, clean checkout at its
+    // original commit can skip review.
+    let unchanged = false
+    if (!files.length && (await head(dir)) === base && !(await status(dir))) {
+      await requireIdle(dir)
+      unchanged = true
+    }
+    return { files, added, removed, patch, truncated, snapshot, unchanged }
   } finally {
     await unlink(index)
   }

@@ -58,7 +58,6 @@ async function main() {
         ? await manualLogin(home, p.runner, (url) => publishLink(values.notify, url))
         : await login(home, p.runner)
       if (code) throw new Error('Antigravity exited with status ' + code)
-      publishLink(values.notify, 'complete')
       console.log('Return to AgySwarm and refresh this session.')
     } catch (e) {
       publishLink(
@@ -69,6 +68,8 @@ async function main() {
     } finally {
       release()
     }
+    // Unlock before notifying the UI, which immediately checks the model catalog.
+    publishLink(values.notify, 'complete')
     return
   }
   const port = Number(values.port ?? 0)

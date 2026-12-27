@@ -126,6 +126,8 @@ function command(home: string, runner: Runner, cwd?: string, interactive = false
 }
 
 function diagnostic(message: string) {
+  if (/dockerDesktopLinuxEngine|failed to connect to the docker API/i.test(message))
+    return 'Docker is unavailable. Open the worker and check the Linux engine before retrying.'
   // Don't send authentication links, terminal escapes or full tool logs to the dashboard.
   return stripVTControlCharacters(message)
     .replace(/https?:\/\/\S+/gi, '[link]')
@@ -167,7 +169,11 @@ export async function login(home: string, runner: Runner = 'native'): Promise<nu
 export async function listModels(home: string, runner: Runner = 'native'): Promise<string[]> {
   const help = await report(home, runner, ['--help'])
   if (/^\s*login\s/m.test(help)) {
-    await report(home, runner, ['login', '--status'])
+    try {
+      await report(home, runner, ['login', '--status'])
+    } catch {
+      throw new Error('Sign in to Google, then check this worker again.')
+    }
   }
   return parseModels(await report(home, runner, ['models']))
 }

@@ -13,7 +13,8 @@ export function isNotificationPipe(pipe: string) {
       /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(pipe.slice(namedPipePrefix.length)))
   )
 }
-type Pending = { waiting: boolean; url?: string; error?: string }
+export type LoginMode = 'browser' | 'manual' | 'terminal'
+type Pending = { mode?: LoginMode; waiting: boolean; url?: string; error?: string }
 const outcomes = {
   complete: '',
   unsupported: 'Update agy for browser links or choose Sign in.',
@@ -31,11 +32,11 @@ export class LoginLinks {
   close() {
     for (const id of this.slots.keys()) this.clear(id)
   }
-  async start(id: string) {
+  async start(id: string, mode?: 'manual' | 'terminal') {
     this.clear(id)
     const dir = process.platform === 'win32' ? null : mkdtempSync('/tmp/agyswarm-')
     const pipe = dir ? dir + '/login' : namedPipePrefix + randomUUID()
-    const value: Pending = { waiting: true }
+    const value: Pending = { waiting: true, ...(mode && { mode }) }
     const server = createServer((socket) => {
       let text = ''
       socket.setTimeout(3500, () => socket.destroy())

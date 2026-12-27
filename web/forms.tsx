@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   Box,
@@ -7,12 +7,14 @@ import {
   ExternalLink,
   FolderOpen,
   Globe,
+  LogIn,
   Monitor,
   RefreshCw,
   SquareTerminal,
 } from 'lucide-react'
 import type { Profile, Project } from '../src/model.js'
 import { call, useAction } from './api.js'
+import { DockerReady } from './docker-ready.js'
 import { isReady } from './lib.js'
 import { CopyLine, ModelField, Problem, Spinner } from './ui.js'
 
@@ -241,48 +243,105 @@ function BrowserLink({ url }: { url: string }) {
   )
 }
 
-/** Sign-in happens in the CLI's own terminal. This only opens it and checks the result. */
-export function Connect({ profile, demo }: { profile: Profile; demo: boolean }) {
-  const [stage, setStage] = useState<'waiting' | 'browser' | 'manual'>()
+/** Where the person finishes signing in: this browser, a terminal, or a copied link. */
+type LoginMode = 'browser' | 'terminal' | 'manual'
+type LoginLink = { checked?: boolean; waiting: boolean; url?: string; error?: string; mode?: LoginMode }
+
+/** The official CLI owns sign-in. This starts it, waits, then checks the result. */
+export function Connect({
+  profile,
+  demo,
+  onLocal,
+}: {
+  profile: Profile
+  demo: boolean
+  onLocal?: () => void
+}) {
+  const [dockerReady, setDockerReady] = useState(false)
+  const [mode, setMode] = useState<LoginMode>()
   const [polling, setPolling] = useState(false)
+  const [finished, setFinished] = useState(false)
+  const [failed, setFailed] = useState<LoginMode>()
+  const [tried, setTried] = useState(false)
   const [url, setUrl] = useState('')
   const [linkError, setLinkError] = useState('')
+  const attempt = useRef(0)
   const { busy, error, run } = useAction()
   const { id } = profile
   const ready = isReady(profile)
-  const opened = stage !== undefined
+  const native = profile.runner === 'native'
   const windows = /windows/i.test(navigator.userAgent)
 
-  const reset = () => {
+  const reset = useCallback(() => {
+    attempt.current++
     setPolling(false)
+    setFinished(false)
+    setFailed(undefined)
     setUrl('')
     setLinkError('')
-    setStage(undefined)
-  }
+    setMode(undefined)
+  }, [])
   const check = useCallback(
     () =>
       run('refresh', async () => {
-        const checked = await call<Profile>('refresh', { id })
-        if (!isReady(checked)) return
-        setPolling(false)
-        setUrl('')
-        setLinkError('')
-        setStage(undefined)
+        const checked = await call<Profile>('refresh', { id }).catch((cause) => {
+          setDockerReady(false)
+          throw cause
+        })
+        if (isReady(checked)) {
+          reset()
+          setTried(false)
+        } else setLinkError(checked.error || 'Sign-in isn’t finished yet. Try again.')
       }),
-    [run, id],
+    [run, id, reset],
   )
-  const login = (manual: boolean) =>
-    void run(manual ? 'browser' : 'login', async () => {
+  const login = (next: LoginMode) =>
+    void run(next, async () => {
       reset()
+      setTried(true)
       try {
-        await call('login', manual ? { id, manual: true } : { id })
-        setStage(manual ? 'browser' : 'waiting')
-        setPolling(manual)
+        const body =
+          next === 'manual' ? { id, manual: true } : next === 'terminal' ? { id, terminal: true } : { id }
+        const started = await call<{ mode?: LoginMode } | null>('login', body)
+        setMode(started?.mode ?? next)
+        setPolling(true)
       } catch (cause) {
-        setStage('manual')
+        setFailed(next)
+        // Docker may have stopped since the last look, so check it again.
+        setDockerReady(false)
         throw cause
       }
     })
+  const cancel = () =>
+    void run('cancel', async () => {
+      // Stop first, so a cancelled sign-in is never read as a finished one.
+      setPolling(false)
+      try {
+        await call('cancel-login', { id })
+        reset()
+      } catch (cause) {
+        setPolling(true)
+        throw cause
+      }
+    })
+
+  // Pick up a sign-in that was already waiting, unless a newer one starts first.
+  useEffect(() => {
+    if (demo) return
+    let stopped = false
+    const seen = attempt.current
+    call<LoginLink>('login-link', { id })
+      .then((link) => {
+        if (stopped || attempt.current !== seen || !link.waiting) return
+        setTried(true)
+        setMode(link.mode ?? 'manual')
+        setPolling(true)
+      })
+      .catch(() => undefined)
+    return () => {
+      stopped = true
+    }
+  }, [id, demo])
 
   useEffect(() => {
     if (!polling) return
@@ -295,27 +354,40 @@ export function Connect({ profile, demo }: { profile: Profile; demo: boolean }) 
       setPolling(false)
       setUrl('')
       setLinkError(message)
+      if (message) {
+        setFailed(mode)
+        setDockerReady(false)
+      }
     }
     // Each request waits for the last, so a slow server is never flooded.
     const poll = async () => {
       try {
-        const link = await call<{ url?: string; error?: string; waiting: boolean }>('login-link', { id })
+        const link = await call<LoginLink>('login-link', { id })
         if (stopped) return
         failures = 0
         if (link.error) return stop(link.error)
         if (!link.waiting) {
           stop()
-          void check()
+          if (!link.checked) setFinished(true)
           return
         }
-        if (link.url && !isGoogleLink(link.url)) return stop('That wasn’t a Google link. Check the terminal.')
-        setUrl(link.url ?? '')
+        if (link.mode) setMode(link.mode)
+        if ((link.mode ?? mode) === 'manual') {
+          if (link.url && !isGoogleLink(link.url))
+            return stop('That wasn’t a Google link. Check the terminal.')
+          setUrl(link.url ?? '')
+        }
       } catch (cause) {
         if (stopped) return
         if (++failures >= 3)
-          return stop(cause instanceof Error ? cause.message : 'Couldn’t read the sign-in link.')
+          return stop(cause instanceof Error ? cause.message : 'Couldn’t check on sign-in. Try again.')
       }
-      if (Date.now() >= deadline) return stop('Sign-in took too long. Close the terminal and try again.')
+      if (Date.now() >= deadline)
+        return stop(
+          mode === 'browser'
+            ? 'Sign-in took too long. Try again.'
+            : 'Sign-in took too long. Close the terminal and try again.',
+        )
       timer = setTimeout(() => void poll(), LINK_POLL)
     }
     void poll()
@@ -323,29 +395,45 @@ export function Connect({ profile, demo }: { profile: Profile; demo: boolean }) 
       stopped = true
       clearTimeout(timer)
     }
-  }, [polling, id, check])
+  }, [polling, id, mode])
+
+  // A check already in progress may predate the sign-in, so wait and look again.
+  useEffect(() => {
+    if (!finished || busy) return
+    setFinished(false)
+    void check()
+  }, [finished, busy, check])
 
   if (demo)
     return (
       <div className="connect">
         <div className="actions">
           <button type="button" className="button" disabled>
-            <SquareTerminal size={16} aria-hidden="true" />
-            Sign in
+            <LogIn size={16} aria-hidden="true" />
+            Sign in with Google
           </button>
           <button type="button" className="button" disabled>
             <Globe size={16} aria-hidden="true" />
-            Use another browser
+            {native ? 'Use another browser' : 'Get Google sign-in link'}
           </button>
         </div>
         <p className="quiet">Sign-in is off in the demo.</p>
       </div>
     )
 
+  const waiting = polling || busy === 'cancel'
+  // A sign-in already under way keeps its own screen and polling.
+  if (profile.runner === 'docker' && !dockerReady && !waiting)
+    return (
+      <div className="connect">
+        <DockerReady onReady={() => setDockerReady(true)} onLocal={onLocal} />
+      </div>
+    )
+
   const commands = (
     <>
       <CopyLine text={'agyswarm login ' + id} label="sign-in command" />
-      <p>With the portable download, run this in its folder:</p>
+      <p>With the portable download, run this in its folder.</p>
       <CopyLine
         text={(windows ? '.\\Launch.cmd' : './Launch.command') + ' login ' + id}
         label="portable sign-in command"
@@ -355,83 +443,134 @@ export function Connect({ profile, demo }: { profile: Profile; demo: boolean }) 
 
   return (
     <div className="connect">
-      <div className="actions">
-        <button
-          type="button"
-          className={'button' + (ready || opened ? '' : ' primary')}
-          disabled={!!busy || polling}
-          onClick={() => login(false)}
-        >
-          {busy === 'login' ? <Spinner /> : <SquareTerminal size={16} aria-hidden="true" />}
-          {ready ? 'Sign in again' : 'Sign in'}
-        </button>
-        <button type="button" className="button" disabled={!!busy || polling} onClick={() => login(true)}>
-          {busy === 'browser' ? <Spinner /> : <Globe size={16} aria-hidden="true" />}
-          Use another browser
-        </button>
-        <button
-          type="button"
-          className={'button' + (stage === 'waiting' ? ' primary' : '')}
-          disabled={!!busy}
-          onClick={() => void check()}
-        >
-          {busy === 'refresh' ? <Spinner /> : <RefreshCw size={16} aria-hidden="true" />}
-          {ready ? 'Refresh' : 'Check sign-in'}
-        </button>
-      </div>
+      {!native && !ready && !polling && (
+        <p className="connect-guide">
+          A terminal will open. Unlock this worker’s keyring there. Your Google sign-in link will appear here.
+        </p>
+      )}
+      {!(waiting && mode === 'browser') && (
+        <div className="actions">
+          {native && (
+            <button
+              type="button"
+              className={'button' + (ready || waiting ? '' : ' primary')}
+              disabled={!!busy || polling}
+              onClick={() => login('browser')}
+            >
+              {busy === 'browser' ? <Spinner /> : <LogIn size={16} aria-hidden="true" />}
+              {ready ? 'Sign in again' : 'Sign in with Google'}
+            </button>
+          )}
+          <button
+            type="button"
+            className={'button' + (native || ready || waiting ? '' : ' primary')}
+            disabled={!!busy || polling}
+            onClick={() => login('manual')}
+          >
+            {busy === 'manual' ? <Spinner /> : <Globe size={16} aria-hidden="true" />}
+            {native ? 'Use another browser' : 'Get Google sign-in link'}
+          </button>
+          <button
+            type="button"
+            className={'button' + (waiting && mode === 'terminal' ? ' primary' : '')}
+            disabled={!!busy || (polling && mode === 'browser')}
+            onClick={() => void check()}
+          >
+            {busy === 'refresh' ? <Spinner /> : <RefreshCw size={16} aria-hidden="true" />}
+            {ready ? 'Refresh' : 'Check sign-in'}
+          </button>
+        </div>
+      )}
 
       <Problem>{error || linkError || (busy || polling ? '' : profile.error)}</Problem>
 
-      {polling && (
+      {waiting && (
         <div className="browser-link">
-          {url ? (
+          {mode === 'browser' ? (
+            <>
+              <p className="link-wait" role="status">
+                <Spinner />
+                Waiting for Google
+              </p>
+              <p className="quiet">Finish in your browser. No window? Cancel and use another browser.</p>
+            </>
+          ) : mode === 'terminal' ? (
+            <p className="link-wait" role="status">
+              <Spinner />
+              Finish sign-in in the terminal
+            </p>
+          ) : url ? (
             <BrowserLink key={url} url={url} />
           ) : (
             <>
               <p className="link-wait" role="status">
                 <Spinner />
-                {profile.runner === 'docker'
-                  ? 'Check the terminal. Unlock the keyring there first.'
-                  : 'Check the terminal. The link will appear here.'}
+                {native
+                  ? 'Check the terminal. The link will appear here.'
+                  : 'Check the terminal. Unlock the keyring there first.'}
               </p>
-              {profile.runner === 'native' && (
-                <p className="quiet">No link? Update the Antigravity CLI, or use Sign in.</p>
+              {native && (
+                <p className="quiet">No link? Update the Antigravity CLI, or use Sign in with Google.</p>
               )}
             </>
           )}
-          <button type="button" className="text-button" onClick={reset}>
-            Stop waiting
-          </button>
+          {mode === 'browser' ? (
+            <button type="button" className="button" disabled={!!busy} onClick={cancel}>
+              {busy === 'cancel' && <Spinner />}
+              Cancel sign-in
+            </button>
+          ) : (
+            <>
+              {!url && <TerminalHelp label="Terminal didn’t open?">{commands}</TerminalHelp>}
+              <button type="button" className="text-button" onClick={reset}>
+                Stop waiting
+              </button>
+            </>
+          )}
         </div>
-      )}
-      {stage === 'browser' && linkError && profile.runner === 'native' && (
-        <p className="quiet">Older CLI versions can’t create a link. Update it, or use Sign in.</p>
       )}
 
-      {stage === 'manual' && (
-        <div className="terminal-note">
-          <p>Sign in from your own terminal, then check here:</p>
-          {commands}
-        </div>
+      {!waiting && native && failed === 'browser' && (
+        <p className="quiet">
+          An older Antigravity CLI may not support this. Open System check to see your version.
+        </p>
       )}
-      {stage === 'waiting' && (
-        <div className="terminal-note">
-          <p>Finish in the terminal, then check here.</p>
-          <TerminalHelp>{commands}</TerminalHelp>
-        </div>
+      {!waiting && native && failed === 'manual' && (
+        <p className="quiet">
+          Older CLI versions can’t create a link. Open System check, or use Sign in with Google.
+        </p>
       )}
-      {!stage && profile.error && <TerminalHelp>{commands}</TerminalHelp>}
+      {!waiting && native && (tried || profile.error) && (
+        <button
+          type="button"
+          className="text-button terminal-help"
+          disabled={!!busy}
+          onClick={() => login('terminal')}
+        >
+          {busy === 'terminal' ? <Spinner /> : <SquareTerminal size={16} aria-hidden="true" />}
+          Sign in via terminal
+        </button>
+      )}
+      {!waiting &&
+        (failed && error ? (
+          <div className="terminal-note">
+            <p>You can also sign in from your own terminal, then check here.</p>
+            {commands}
+          </div>
+        ) : (
+          (failed || profile.error) && <TerminalHelp label="Show sign-in command">{commands}</TerminalHelp>
+        ))}
     </div>
   )
 }
 
 /** Commands stay out of the page until someone asks for them. */
-function TerminalHelp({ children }: { children: ReactNode }) {
+function TerminalHelp({ label, children }: { label: string; children: ReactNode }) {
   const [open, setOpen] = useState(false)
   if (open) return <div className="terminal-note">{children}</div>
   return (
     <button type="button" className="text-button terminal-help" onClick={() => setOpen(true)}>
-      Terminal didn’t open?
+      {label}
     </button>
   )
 }

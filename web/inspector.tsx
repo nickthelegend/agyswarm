@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react'
 import type { Profile, Project, State, Task, Worker } from '../src/model.js'
+import type { TurnDiff } from '../src/worktrees.js'
 import { call, useAction } from './api.js'
 import { Connect } from './forms.js'
 import { WorkerRows } from './launch.js'
@@ -39,6 +40,7 @@ export function Inspector(props: {
   project: Project
   focus: Focus
   onFocus: (focus: Focus) => void
+  onAddAccount: () => void
   onEdit: (profile: Profile) => void
   onClose: () => void
 }) {
@@ -49,6 +51,7 @@ export function Inspector(props: {
 
   const task = focus.kind === 'task' ? state.tasks.find((item) => item.id === focus.id) : undefined
   const profile = focus.kind === 'account' ? state.profiles.find((item) => item.id === focus.id) : undefined
+  const local = state.profiles.find((item) => item.runner === 'native')
   const heading = task
     ? statusLabel(task)
     : profile
@@ -70,7 +73,14 @@ export function Inspector(props: {
         </header>
         <div className="inspector-body" key={id}>
           {task && <TaskDetails state={state} task={task} onFocus={onFocus} />}
-          {profile && <AccountDetails state={state} profile={profile} onEdit={() => onEdit(profile)} />}
+          {profile && (
+            <AccountDetails
+              state={state}
+              profile={profile}
+              onLocal={local ? () => onFocus({ kind: 'account', id: local.id }) : props.onAddAccount}
+              onEdit={() => onEdit(profile)}
+            />
+          )}
           {focus.kind === 'usage' && <UsageDetails state={state} project={project} onFocus={onFocus} />}
           {!task && !profile && focus.kind !== 'usage' && (
             <p className="quiet">This is no longer available.</p>
@@ -96,7 +106,19 @@ function TaskDetails({
   const agent = state.profiles.find((profile) => profile.id === task.agent)
   const active = task.status === 'running' || task.status === 'queued'
   const proposal = task.status === 'review' ? task.proposal : undefined
-  const resumable = task.status === 'review' || task.status === 'failed' || task.status === 'cancelled'
+  const prerequisite =
+    task.noChanges &&
+    task.status === 'review' &&
+    state.tasks.some((other) => other.status === 'queued' && other.dependsOn.includes(task.id))
+  const resumable =
+    task.status === 'review' ||
+    task.status === 'failed' ||
+    task.status === 'cancelled' ||
+    (task.status === 'done' &&
+      task.noChanges &&
+      task.tree &&
+      !task.cleanup &&
+      !state.tasks.some((other) => other.dependsOn.includes(task.id)))
   const planned = !!proposal?.length && !task.planError
   const reviewable =
     task.mode === 'accept-edits' &&
@@ -277,7 +299,7 @@ function TaskDetails({
       ))}
 
       {resumable && !task.message && !task.superseded && <FollowUp task={task} />}
-      {task.message && !task.superseded && <p className="quiet">Continue this conversation in Thread.</p>}
+      {task.message && !task.superseded && <p className="quiet">Continue this conversation in Chat.</p>}
 
       {task.turns.some((turn) => turn.startedAt) && (
         <Section title="Tokens">
@@ -337,9 +359,38 @@ function TaskDetails({
         </button>
       )}
       {(task.status === 'review' || task.status === 'failed') &&
-        (confirming ? (
+        (prerequisite && !confirming ? (
+          <div className="actions">
+            <button
+              type="button"
+              className="button primary"
+              disabled={!!busy}
+              onClick={() =>
+                void run('continue', async () => {
+                  const diff = await call<TurnDiff>('diff', { id: task.id })
+                  if (!diff.unchanged) throw new Error('The checkout changed. Review it before continuing.')
+                  await call('apply', { id: task.id })
+                })
+              }
+            >
+              {busy === 'continue' && <Spinner />}Continue dependent tasks
+            </button>
+            <button
+              type="button"
+              className="text-button"
+              disabled={!!busy}
+              onClick={() => setConfirming(true)}
+            >
+              Cancel dependent tasks
+            </button>
+          </div>
+        ) : confirming ? (
           <div className="confirm">
-            <p>Close this task without merging its changes?</p>
+            <p>
+              {prerequisite
+                ? 'Close this task and cancel dependent tasks?'
+                : 'Close this task without merging its changes?'}
+            </p>
             <div className="actions">
               <button type="button" className="button" onClick={() => setConfirming(false)}>
                 Keep open
@@ -532,7 +583,7 @@ function FollowUp({ task }: { task: Task }) {
         </div>
       )}
       <div hidden={asking}>
-        {(task.status !== 'review' || task.planError) && (
+        {((task.status !== 'review' && task.status !== 'done') || task.planError) && (
           <button type="button" className="button" disabled={!!busy} onClick={send}>
             <RotateCcw size={15} aria-hidden="true" />
             {text.trim() ? 'Retry with this' : 'Retry'}
@@ -590,7 +641,17 @@ function WorkerDispatch({ state, profile }: { state: State; profile: Profile }) 
   )
 }
 
-function AccountDetails({ state, profile, onEdit }: { state: State; profile: Profile; onEdit: () => void }) {
+function AccountDetails({
+  state,
+  profile,
+  onEdit,
+  onLocal,
+}: {
+  state: State
+  profile: Profile
+  onEdit: () => void
+  onLocal: () => void
+}) {
   const { busy, error, run } = useAction()
   const now = useNow(30_000)
   const tasks = state.tasks.filter((task) => task.agent === profile.id)
@@ -613,7 +674,7 @@ function AccountDetails({ state, profile, onEdit }: { state: State; profile: Pro
 
       <WorkerDispatch state={state} profile={profile} />
 
-      <Connect profile={profile} demo={state.demo} />
+      <Connect profile={profile} demo={state.demo} onLocal={onLocal} />
 
       <Section
         title="Reported quota"

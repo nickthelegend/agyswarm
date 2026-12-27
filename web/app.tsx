@@ -21,7 +21,7 @@ import { SystemCheck } from './health.js'
 import { Inspector } from './inspector.js'
 import { Launch } from './launch.js'
 import type { Focus } from './lib.js'
-import { isReady, laneOf, onBoard, remember, remembered, shortPath } from './lib.js'
+import { laneOf, onBoard, remember, remembered, shortPath } from './lib.js'
 import { Setup } from './setup.js'
 import { Thread } from './thread.js'
 import { Dialog, Mark, Spinner } from './ui.js'
@@ -31,7 +31,7 @@ type Modal = { kind: 'task' } | { kind: 'project' } | { kind: 'account'; profile
 
 const views = [
   { id: 'board', label: 'Board', icon: SquareKanban },
-  { id: 'thread', label: 'Thread', icon: MessageSquare },
+  { id: 'thread', label: 'Chat', icon: MessageSquare },
 ] as const
 
 function ThemeButton() {
@@ -103,20 +103,26 @@ export function App() {
 
 function Workspace({ state, offline }: { state: State; offline: boolean }) {
   const [selected, setSelected] = useState(() => remembered('project'))
-  const [view, setView] = useState<View>('board')
+  const [picked, setPicked] = useState<Record<string, View | undefined>>({})
   const [modal, setModal] = useState<Modal>()
   const [focus, setFocus] = useState<Focus>()
   const [account, setAccount] = useState<string>()
   const [query, setQuery] = useState('')
   const [drawer, setDrawer] = useState(false)
-  const [skipped, setSkipped] = useState(false)
+  // Decided once, so finishing sign-in never pulls the page away.
+  const [welcome, setWelcome] = useState(() => {
+    const initial = state.projects.find((item) => item.id === selected) ?? state.projects[0]
+    return !state.demo && !state.tasks.length && (!initial || !remembered('view.' + initial.id))
+  })
   const search = useRef<HTMLInputElement>(null)
   const opener = useRef<HTMLElement | null>(null)
 
   const project = state.projects.find((item) => item.id === selected) ?? state.projects[0]
   const filter = state.profiles.some((profile) => profile.id === account) ? account : undefined
-  const setup =
-    !project || !state.profiles.length || (!skipped && !state.tasks.length && !state.profiles.some(isReady))
+  const setup = !project || !state.profiles.length || (welcome && !state.tasks.length)
+  const view: View =
+    (project && picked[project.id]) ||
+    (project && remembered('view.' + project.id) === 'thread' ? 'thread' : 'board')
   const waiting = project ? onBoard(state, project.id).filter((task) => laneOf(task) === 'needs').length : 0
 
   const choose = useCallback((next: Project) => {
@@ -139,8 +145,10 @@ function Workspace({ state, offline }: { state: State; offline: boolean }) {
   }, [])
 
   const show = (next: View) => {
+    if (!project) return
     if (next !== view) setFocus(undefined)
-    setView(next)
+    setPicked((all) => ({ ...all, [project.id]: next }))
+    remember('view.' + project.id, next)
   }
   const replying = state.tasks.some(
     (task) => task.project === project?.id && task.message && task.status === 'running',
@@ -195,7 +203,15 @@ function Workspace({ state, offline }: { state: State; offline: boolean }) {
           <ThemeButton />
         </header>
         {banner}
-        <Setup state={state} onProject={choose} onSkip={() => setSkipped(true)} />
+        <Setup
+          state={state}
+          project={project}
+          onProject={choose}
+          onEnter={(next) => {
+            setWelcome(false)
+            show(next)
+          }}
+        />
       </div>
     )
 
@@ -241,7 +257,7 @@ function Workspace({ state, offline }: { state: State; offline: boolean }) {
         <footer>
           <span className={'link' + (offline ? ' lost' : '')}>
             <i aria-hidden="true" />
-            {offline ? 'Offline' : 'Connected'}
+            {offline ? 'Offline' : 'Server online'}
           </span>
           <ThemeButton />
         </footer>
@@ -309,6 +325,7 @@ function Workspace({ state, offline }: { state: State; offline: boolean }) {
             onAccount={setAccount}
             onFocus={open}
             onAddAccount={() => setModal({ kind: 'account' })}
+            onChat={() => show('thread')}
           />
         ) : (
           <Thread key={project.id} state={state} project={project} onFocus={open} />
@@ -321,6 +338,7 @@ function Workspace({ state, offline }: { state: State; offline: boolean }) {
           project={project}
           focus={focus}
           onFocus={open}
+          onAddAccount={() => setModal({ kind: 'account' })}
           onEdit={(profile) => setModal({ kind: 'account', profile })}
           onClose={close}
         />
@@ -349,7 +367,7 @@ function Workspace({ state, offline }: { state: State; offline: boolean }) {
           onClick={() => show('thread')}
         >
           <MessageSquare size={20} aria-hidden="true" />
-          Thread
+          Chat
           {replying && <i className="tab-live" role="img" aria-label="Replies in progress" />}
         </button>
       </nav>
@@ -361,10 +379,12 @@ function Workspace({ state, offline }: { state: State; offline: boolean }) {
             project={project}
             agent={filter}
             onAddAccount={() => setModal({ kind: 'account' })}
-            onDone={() => {
+            onDone={(task) => {
               setModal(undefined)
               setDrawer(false)
-              show('board')
+              // The task lives on the board, but this isn't a change of preference.
+              setPicked((all) => ({ ...all, [project.id]: 'board' }))
+              setFocus({ kind: 'task', id: task.id })
               if (state.paused) notify('Task added. The queue is paused.')
             }}
           />

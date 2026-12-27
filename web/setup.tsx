@@ -1,5 +1,6 @@
+import { useId, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ArrowRight, Check } from 'lucide-react'
+import { ArrowRight, Check, MessageSquare, SquareKanban } from 'lucide-react'
 import type { Project, State } from '../src/model.js'
 import { AccountForm, Connect, ProjectForm } from './forms.js'
 import { SystemCheck } from './health.js'
@@ -38,13 +39,23 @@ function Threads() {
   )
 }
 
-function Step(props: { number: number; title: string; done?: string; open: boolean; children: ReactNode }) {
-  const { number, title, done, open, children } = props
+function Step(props: {
+  number: number
+  title: string
+  titleId?: string
+  done?: string
+  open: boolean
+  children: ReactNode
+}) {
+  const { number, title, titleId, done, open, children } = props
   return (
-    <li className={'step' + (done ? ' done' : open ? ' open' : '')} aria-current={open ? 'step' : undefined}>
+    <li
+      className={'step' + (done ? ' done' : '') + (open ? ' open' : '')}
+      aria-current={open ? 'step' : undefined}
+    >
       <div className="step-head">
         <span className="step-number">{done ? <Check size={15} aria-label="Done" /> : number}</span>
-        <h2>{title}</h2>
+        <h2 id={titleId}>{title}</h2>
         {done && <span className="step-value">{done}</span>}
       </div>
       {open && <div className="step-body">{children}</div>}
@@ -52,10 +63,22 @@ function Step(props: { number: number; title: string; done?: string; open: boole
   )
 }
 
-export function Setup(props: { state: State; onProject: (project: Project) => void; onSkip: () => void }) {
-  const { state, onProject, onSkip } = props
-  const project = state.projects[0]
-  const account = state.profiles.find(isReady) ?? state.profiles[0]
+const modelCount = (count: number) =>
+  count ? count + (count === 1 ? ' model' : ' models') : 'No models reported'
+
+/** Signing in never leaves this page. Only a button here opens the workspace. */
+export function Setup(props: {
+  state: State
+  project?: Project
+  onProject: (project: Project) => void
+  onEnter: (view: 'board' | 'thread') => void
+}) {
+  const { state, project, onProject, onEnter } = props
+  const [addingLocal, setAddingLocal] = useState(false)
+  const local = state.profiles.find((profile) => profile.runner === 'native')
+  const account = addingLocal ? undefined : (state.profiles.find(isReady) ?? local ?? state.profiles[0])
+  const connected = !!account && isReady(account)
+  const connectedId = useId()
   return (
     <main className="setup">
       <Threads />
@@ -68,19 +91,62 @@ export function Setup(props: { state: State; onProject: (project: Project) => vo
           </Step>
           <Step
             number={2}
-            title={account ? 'Sign in to ' + account.name : 'Add an Antigravity account'}
-            done={account && isReady(account) ? 'Signed in' : undefined}
-            open={!!project && !(account && isReady(account))}
+            title={
+              !account
+                ? 'Add an Antigravity account'
+                : connected
+                  ? account.name + ' is connected'
+                  : 'Sign in to ' + account.name
+            }
+            titleId={connectedId}
+            done={connected ? modelCount(account.models.length) : undefined}
+            open={!!project}
           >
-            {account ? (
-              <>
-                <Connect profile={account} demo={state.demo} />
-                <button type="button" className="text-button" onClick={onSkip}>
-                  Go to the board <ArrowRight size={15} aria-hidden="true" />
+            {connected ? (
+              <div className="actions">
+                <button
+                  type="button"
+                  className="button primary big"
+                  autoFocus
+                  aria-describedby={connectedId}
+                  onClick={() => onEnter('thread')}
+                >
+                  <MessageSquare size={17} aria-hidden="true" />
+                  Start chatting
                 </button>
+                <button type="button" className="button big" onClick={() => onEnter('board')}>
+                  <SquareKanban size={17} aria-hidden="true" />
+                  Open board
+                </button>
+              </div>
+            ) : account ? (
+              <>
+                <Connect
+                  key={account.id}
+                  profile={account}
+                  demo={state.demo}
+                  onLocal={!local ? () => setAddingLocal(true) : undefined}
+                />
+                <div className="setup-skip">
+                  <span>Not ready to sign in?</span>
+                  <button type="button" className="text-button" onClick={() => onEnter('board')}>
+                    Go to the board <ArrowRight size={15} aria-hidden="true" />
+                  </button>
+                </div>
               </>
             ) : (
-              <AccountForm profiles={state.profiles} demo={state.demo} onDone={() => undefined} />
+              <>
+                <AccountForm
+                  profiles={state.profiles}
+                  demo={state.demo}
+                  onDone={() => setAddingLocal(false)}
+                />
+                {addingLocal && (
+                  <button type="button" className="text-button" onClick={() => setAddingLocal(false)}>
+                    Back to separate worker
+                  </button>
+                )}
+              </>
             )}
           </Step>
         </ol>

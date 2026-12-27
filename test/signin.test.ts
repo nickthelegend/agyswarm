@@ -129,3 +129,18 @@ test('Docker login uses the selected profile with stdin attached and no pseudo-t
   assert.deepEqual(args.slice(-3), ['agy', 'login', '--no-browser'])
   assert.deepEqual(options.stdio, ['inherit', 'pipe', 'pipe'])
 })
+
+test('native browser login launches only the CLI login command without terminal, stdin or captured output', async (t) => {
+  const { browserLogin } = await import('../src/signin.js')
+  const { home, calls, terminal } = fixture(t)
+  await browserLogin(home, new AbortController().signal)
+  assert.deepEqual(
+    calls.map((c) => c.args),
+    [['--help'], ['login']],
+  )
+  assert.equal(calls[1].options.stdio, 'ignore')
+  assert.equal(calls[1].options.windowsHide, true)
+  assert.equal(calls[1].options.env?.HOME, home)
+  assert.equal(calls[1].options.cwd, home)
+  assert.equal(terminal.stdout + terminal.stderr, '')
+})

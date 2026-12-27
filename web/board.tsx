@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { GitBranch, PanelRight, Pause, Plus, RefreshCw, X } from 'lucide-react'
+import { GitBranch, MessageSquare, PanelRight, Pause, Plus, RefreshCw, X } from 'lucide-react'
 import type { Profile, Project, State, Task } from '../src/model.js'
 import { call, useAction } from './api.js'
 import type { Focus, Lane } from './lib.js'
@@ -13,6 +13,7 @@ import {
   lastTurn,
   modelOf,
   onBoard,
+  responseOf,
   statusLabel,
   tokensOf,
 } from './lib.js'
@@ -29,10 +30,11 @@ type BoardProps = {
   onAccount: (id?: string) => void
   onFocus: (focus: Focus) => void
   onAddAccount: () => void
+  onChat: () => void
 }
 
 export function Board(props: BoardProps) {
-  const { state, project, query, account, focus, onAccount, onFocus, onAddAccount } = props
+  const { state, project, query, account, focus, onAccount, onFocus, onAddAccount, onChat } = props
   const all = onBoard(state, project.id)
   const words = query.trim().toLowerCase()
   const shown = all.filter(
@@ -53,6 +55,7 @@ export function Board(props: BoardProps) {
         onAccount={onAccount}
         onFocus={onFocus}
         onAddAccount={onAddAccount}
+        onChat={onChat}
       />
       {filtered && (
         <p className="filter" role="status">
@@ -123,8 +126,8 @@ function BoardHead(props: {
         </div>
       </div>
       <div className="metrics">
-        <div>
-          <span>Live</span>
+        <div title={`${live} of ${state.profiles.length} accounts running a task`}>
+          <span>Running</span>
           <strong>
             {live}
             <small>/{state.profiles.length}</small>
@@ -154,8 +157,10 @@ function Sessions(props: {
   onAccount: (id?: string) => void
   onFocus: (focus: Focus) => void
   onAddAccount: () => void
+  onChat: () => void
 }) {
-  const { state, project, account, onAccount, onFocus, onAddAccount } = props
+  const { state, project, account, onAccount, onFocus, onAddAccount, onChat } = props
+  const only = state.profiles.length === 1 ? state.profiles[0] : undefined
   return (
     <section className="sessions" aria-label="Sessions">
       <div className="session-track">
@@ -171,6 +176,12 @@ function Sessions(props: {
           />
         ))}
       </div>
+      {only && isReady(only) && (
+        <button type="button" className="session-chat" onClick={onChat}>
+          <MessageSquare size={16} aria-hidden="true" />
+          Open chat
+        </button>
+      )}
       <button
         type="button"
         className="session-add"
@@ -202,9 +213,11 @@ function Session(props: {
     running && running.project !== project.id
       ? state.projects.find((item) => item.id === running.project)?.name
       : undefined
+  const ready = isReady(profile)
   const resting = profile.error ? 'Needs attention' : !profile.checkedAt ? 'Not signed in' : 'Idle'
+  const waiting = queued ? ' · ' + queued + ' queued' : ''
   // Paused takes the place of "Idle". When that line is needed for something else, it takes the model's.
-  const idlePause = profile.paused && !running && isReady(profile)
+  const idlePause = profile.paused && !running && ready
   const hold = (text: string) => (
     <span className="session-hold warn">
       <Pause size={13} aria-hidden="true" />
@@ -237,7 +250,7 @@ function Session(props: {
       </button>
       {running ? (
         <>
-          <p className="session-task">{running.message ? 'Replying in the thread' : running.title}</p>
+          <p className="session-task">{running.message ? 'Replying in Chat' : running.title}</p>
           <p className="session-now">
             <span>{elsewhere ? 'In ' + elsewhere : running.activity || 'Starting…'}</span>
             {turn && <Elapsed turn={turn} />}
@@ -245,10 +258,23 @@ function Session(props: {
         </>
       ) : (
         <>
-          <p className={'session-task resting' + (isReady(profile) ? '' : ' warn')}>
-            {idlePause ? hold('Paused') : resting}
+          <p className={'session-task resting' + (ready ? '' : ' warn')}>
+            {idlePause ? hold('Paused') : resting + (ready ? '' : waiting)}
           </p>
-          <p className="session-now resting">{queued ? queued + ' queued' : ''}</p>
+          {ready ? (
+            <p className="session-now resting">
+              <span>{'Signed in' + waiting}</span>
+            </p>
+          ) : (
+            <button
+              type="button"
+              className="session-signin"
+              aria-label={(profile.error ? 'Check sign-in for ' : 'Sign in to ') + profile.name}
+              onClick={onDetails}
+            >
+              {profile.error ? 'Check sign-in' : 'Sign in'}
+            </button>
+          )}
         </>
       )}
       <p className="session-foot">
@@ -342,6 +368,7 @@ function Card(props: { state: State; task: Task; now: number; selected: boolean;
     .map((id) => state.tasks.find((item) => item.id === id))
     .find((item) => item && item.status !== 'done')
   const failure = errorOf(task)
+  const response = responseOf(task)
   const attention = laneOf(task) === 'needs'
   const agent = state.profiles.find((profile) => profile.id === task.agent)
 
@@ -365,6 +392,7 @@ function Card(props: { state: State; task: Task; now: number; selected: boolean;
         </span>
       )}
       {failure && <span className="card-error">{failure}</span>}
+      {response && <span className="card-response">{response}</span>}
       {task.status === 'queued' && blocker && <span className="card-wait">After “{blocker.title}”</span>}
       {task.status === 'queued' && !blocker && agent?.paused && (
         <span className="card-wait">Account paused</span>
@@ -373,7 +401,7 @@ function Card(props: { state: State; task: Task; now: number; selected: boolean;
         {task.changes && task.changes.files > 0 ? (
           <Changes value={task.changes} />
         ) : (
-          <span>{modelOf(task)}</span>
+          <span>{response ? 'No file changes' : modelOf(task)}</span>
         )}
         {total != null && (
           <span className="mono" title="Tokens">
