@@ -133,3 +133,8 @@ export async function startDockerDesktop(): Promise<void> {
   }
   throw new Error('Open Docker Desktop manually, wait for the Linux engine to run, then check again.')
 }
+
+export async function requireLinuxEngine(probe = dockerStatus) {
+  const status = await probe()
+  if (status.state !== 'ready') throw new Error([status.detail, status.hint].filter(Boolean).join('. '))
+}

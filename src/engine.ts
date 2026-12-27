@@ -18,8 +18,8 @@ import {
   type Profile,
 } from './model.js'
 import { listModels, readQuota, runAgy, type AgyOptions } from './agy.js'
-import { dockerStatus, startDockerDesktop } from './docker-health.js'
-import { requireLinuxEngine, stopDocker } from './docker.js'
+import { dockerStatus, requireLinuxEngine, startDockerDesktop } from './docker-health.js'
+import { stopDocker } from './docker.js'
 import {
   createClone,
   createWorktree,

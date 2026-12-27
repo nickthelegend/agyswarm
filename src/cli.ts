@@ -9,6 +9,7 @@ import { serve } from './server.js'
 import { publishLink } from './links.js'
 import { manualLogin } from './signin.js'
 import { login } from './agy.js'
+import { requireLinuxEngine } from './docker-health.js'
 import { prepareDocker } from './docker.js'
 import { sampleState } from './demo.js'
 import { openBrowser } from './platform.js'
@@ -52,8 +53,10 @@ async function main() {
       release = lock(home, 'agent')
     try {
       console.log('AgySwarm · ' + p.name)
-      if (p.runner === 'docker') await prepareDocker(home)
-      else console.log('Native sign-in uses your operating system’s shared Antigravity keyring.')
+      if (p.runner === 'docker') {
+        await requireLinuxEngine()
+        await prepareDocker(home)
+      } else console.log('Native sign-in uses your operating system’s shared Antigravity keyring.')
       const code = values.manual
         ? await manualLogin(home, p.runner, (url) => publishLink(values.notify, url))
         : await login(home, p.runner)

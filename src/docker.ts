@@ -1,6 +1,5 @@
 // Each profile owns a Linux Secret Service session. Only this profile's task
 // clones are bind-mounted. Docker Desktop runs the same Linux image on Mac/Win.
-import { dockerStatus } from './docker-health.js'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, realpathSync } from 'node:fs'
@@ -127,13 +126,7 @@ async function running(name: string) {
   return Boolean(owner)
 }
 
-export async function requireLinuxEngine(probe = dockerStatus) {
-  const status = await probe()
-  if (status.state !== 'ready') throw new Error([status.detail, status.hint].filter(Boolean).join('. '))
-}
-
 export async function prepareDocker(home: string) {
-  await requireLinuxEngine()
   if (!process.stdin.isTTY || !process.stdout.isTTY)
     throw new Error('Unlock Docker profiles in an interactive terminal.')
   const name = nameFor(home)
