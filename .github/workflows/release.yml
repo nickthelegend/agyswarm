@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: installers-${{ github.ref }}
+  group: installers-${{ github.sha }}
   cancel-in-progress: false
 jobs:
   package:
@@ -52,11 +52,20 @@ jobs:
       - if: matrix.platform == 'linux'
         run: |
           bash scripts/linux.sh ${{ matrix.arch }}
-          sudo dpkg -i release/*.deb
+          sudo apt-get install -y --no-install-recommends ./release/*.deb
           agyswarm --help
           sudo dpkg -r agyswarm
           test ! -e /usr/bin/agyswarm
           test ! -d /opt/agyswarm
+          # Use an isolated RPM database with the dependencies supplied by Ubuntu.
+          rpm_root="$RUNNER_TEMP/rpm-root"
+          sudo mkdir "$rpm_root"
+          sudo rpm --root "$rpm_root" --dbpath /var/lib/rpm --initdb
+          sudo rpm --root "$rpm_root" --dbpath /var/lib/rpm --nodeps -i "$PWD"/release/*.rpm
+          "$rpm_root/usr/bin/agyswarm" --help
+          sudo rpm --root "$rpm_root" --dbpath /var/lib/rpm --nodeps -e agyswarm
+          test ! -e "$rpm_root/usr/bin/agyswarm"
+          test ! -d "$rpm_root/opt/agyswarm"
       - uses: actions/upload-artifact@v7
         with:
           name: desktop-${{ matrix.platform }}-${{ matrix.arch }}
@@ -108,7 +117,7 @@ jobs:
           version=$(node -p "require('./package.json').version")
           git archive --format=zip --prefix="AgySwarm-$version/" -o "release/AgySwarm-$version-source.zip" HEAD
           npm pack --pack-destination release
-          npm install --ignore-scripts --offline --prefix "$RUNNER_TEMP/app" release/*.tgz
+          npm install --ignore-scripts --offline --prefix "$RUNNER_TEMP/app" "$PWD"/release/*.tgz
           "$RUNNER_TEMP/app/node_modules/.bin/agyswarm" --help
       - uses: actions/upload-artifact@v7
         with:

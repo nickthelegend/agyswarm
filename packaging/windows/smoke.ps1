@@ -46,6 +46,36 @@ try {
     if ($LASTEXITCODE -ne 0 -or $cpu -ne $Arch) { throw 'Unexpected Node architecture.' }
     $help = & (Join-Path $install 'Launch.cmd') --help
     if ($LASTEXITCODE -ne 0 -or ($help -join ' ') -notmatch 'agyswarm login') { throw 'CLI help failed.' }
+    # Exercise the actual Start menu target. Keep the server off the desktop.
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $port = $listener.LocalEndpoint.Port
+    $listener.Stop()
+    $env:AGYSWARM_HOME = Join-Path $temp 'Fresh launch'
+    $lock = Join-Path $env:AGYSWARM_HOME 'server.lock'
+    $launcher = Start-Process -FilePath (Join-Path $install 'AgySwarm.exe') -ArgumentList "--no-open --port $port" -PassThru
+    try {
+        if (-not $launcher.WaitForExit(15000) -or $launcher.ExitCode -ne 0) { throw 'EXE failed to start.' }
+        $ready = $false
+        for ($i = 0; $i -lt 40; $i++) {
+            if (Test-Path $lock) {
+                try {
+                    $page = Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -NoProxy -TimeoutSec 3
+                    if ($page.StatusCode -eq 200 -and $page.Content -match 'AgySwarm') { $ready = $true; break }
+                } catch { }
+            }
+            Start-Sleep -Milliseconds 250
+        }
+        if (-not $ready) { throw 'Installed EXE failed to serve the UI.' }
+    } finally {
+        if (Test-Path $lock) {
+            $server = Get-Process -Id ([int](Get-Content -Raw $lock)) -ErrorAction SilentlyContinue
+            if ($server -and $server.Path -eq (Join-Path $install 'runtime\node.exe')) {
+                $server.Kill()
+                $server.WaitForExit()
+            }
+        }
+    }
     $sentinel = Join-Path $install 'dist/keep.txt'
     Set-Content -LiteralPath $sentinel -Value 'keep' -NoNewline
     Invoke-Setup $uninstall '/S'
@@ -56,7 +86,7 @@ try {
     if ((Get-Content -Raw $sentinel) -ne 'keep' -or (Get-Content -Raw $state) -ne 'preserve') {
         throw 'Uninstall changed user data.'
     }
-    Write-Output 'Windows setup, bundled CLI and uninstall passed.'
+    Write-Output 'Windows setup, bundled CLI, EXE launch and uninstall passed.'
 } finally {
     $env:AGYSWARM_HOME = $oldHome
     if ((Test-Path $uninstall) -and (Test-Path $registry)) { Invoke-Setup $uninstall '/S' }
