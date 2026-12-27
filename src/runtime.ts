@@ -13,6 +13,14 @@ const exec = promisify(execFile)
 const version = '1.6.4'
 const source = 'https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.4-4620199824064512/'
 const binaries: Record<string, [string, string]> = {
+  'linux-x64': [
+    'linux-x64/cli_linux_x64.tar.gz',
+    'ec5844c3130cd78b9ccdb10ec9bf6f6ec960933b4cc3efe7c23c6a80b4635591d2a4b3cc9d8e25c5afe0b60adddca3452cbea67112bade42f09240ad5e1d3272',
+  ],
+  'linux-arm64': [
+    'linux-arm/cli_linux_arm64.tar.gz',
+    '4ccca64dd7eb8aafcc0513350f4d7f3b46c71c2a71751eca329a0c492b4c59fe627d9e741786dcba0fb02c70143747392eb1380573ce0629690868afee409265',
+  ],
   'darwin-arm64': [
     'darwin-arm/cli_mac_arm64.tar.gz',
     'e250fdfbb7203499e66f1516668378a42695ce4500808cfc2bed571579c0f567d66fd7918c60782021685642cf4ac1ccb371f8785e5b3c69b6ea97b6b43c31e9',
@@ -71,7 +79,7 @@ export async function installCli(root: string) {
     )
     if (digest.digest('hex') !== expected) throw new Error('CLI checksum mismatch. Nothing installed.')
     let binary = payload
-    if (process.platform === 'darwin') {
+    if (file.endsWith('.tar.gz')) {
       await exec('/usr/bin/tar', ['-xzf', payload, '-C', temp, 'antigravity'])
       binary = join(temp, 'antigravity')
     }
@@ -156,7 +164,7 @@ export async function healthCheck(demo = false, probe: Probe = runProbe, resolve
       }
     }),
   )
-  return { checks, demo }
+  return { checks, demo, installSupported: Object.hasOwn(binaries, process.platform + '-' + process.arch) }
 }
 
 export async function doctor() {

@@ -1,5 +1,5 @@
 // Exercise the packaged launcher and its own bundled Node runtime in a path with spaces.
-// Run on a Mac with Apple silicon or a Windows x64 host after downloading both archives.
+// Run on the target platform after downloading its archive.
 import { spawn, execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -8,9 +8,9 @@ import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 
 const win = process.platform === 'win32'
-if (!win && process.platform !== 'darwin') throw Error('The portable launcher test needs macOS or Windows.')
+const platform = win ? 'win' : process.platform
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-const name = 'AgySwarm-' + version + (win ? '-win-x64' : '-darwin-arm64')
+const name = 'AgySwarm-' + version + '-' + platform + '-' + process.arch
 const archive = resolve(process.argv[2] ?? 'release', name + '.zip')
 const base = mkdtempSync(join(tmpdir(), 'AgySwarm portable smoke '))
 const cwd = join(base, name)

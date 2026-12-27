@@ -76,15 +76,34 @@ export async function loginTerminal(id: string, root: string, pipe?: string) {
       })
       return
     }
-    const [bin, ...argv] = ['x-terminal-emulator', '-e', ...args]
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn(bin, argv, { detached: true, windowsHide: false, stdio: 'ignore' })
-      child.once('error', reject)
-      child.once('spawn', () => {
-        child.unref()
-        resolve()
-      })
-    })
+    // Each flag passes the remaining arguments verbatim. Never build a shell
+    // command from the home path or IPC socket, and never launch two logins.
+    const terminals = [
+      ['x-terminal-emulator', '-e'],
+      ['gnome-terminal', '--'],
+      ['ptyxis', '--'],
+      ['konsole', '-e'],
+      ['xfce4-terminal', '--execute'],
+      ['alacritty', '-e'],
+      ['xterm', '-e'],
+    ]
+    for (const [bin, flag] of terminals) {
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const child = spawn(bin, [flag, ...args], { detached: true, stdio: 'ignore' })
+          child.once('error', reject)
+          child.once('spawn', () => {
+            child.unref()
+            resolve()
+          })
+        })
+        return
+      } catch (error) {
+        const { code } = error as NodeJS.ErrnoException
+        if (code !== 'ENOENT' && code !== 'EACCES') throw error
+      }
+    }
+    throw new Error(`No supported terminal found. Run agyswarm login ${id} in your terminal.`)
   }
 }
 

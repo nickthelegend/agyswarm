@@ -69,7 +69,9 @@ try {
         { id: 'agy', name: 'Antigravity CLI', ok: true, detail: '1.6.4' },
         { id: 'docker', name: 'Docker', ok: false, detail: 'Unavailable', hint: 'Start Docker Desktop' },
       ]
-      await page.route('**/api/doctor', (route) => route.fulfill({ json: { checks, demo: false } }))
+      await page.route('**/api/doctor', (route) =>
+        route.fulfill({ json: { checks, demo: false, installSupported: true } }),
+      )
       await button('System check').click()
       await page
         .getByText(/Start Docker Desktop/)
@@ -80,7 +82,8 @@ try {
       await button('Check again').click()
       const installer = button('Install for AgySwarm only')
       await installer.waitFor()
-      if (await installer.isEnabled()) {
+      assert.ok(await installer.isEnabled())
+      {
         let requests = 0
         await page.route('**/api/install-cli', (route) => {
           requests++

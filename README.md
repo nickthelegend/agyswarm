@@ -4,15 +4,31 @@ A local development board and shared conversation for Google Antigravity CLI. Ch
 
 AgySwarm is an independent MIT-licensed derivative of [Loom](https://github.com/nickthelegend/loom). Its only agent runtime is the official `agy` CLI.
 
+## Download AgySwarm v0.2.0
+
+| System | Intel / AMD x64 | ARM64 |
+| --- | --- | --- |
+| Windows | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.2.0/AgySwarm-0.2.0-win-x64-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.2.0/AgySwarm-0.2.0-win-x64.zip) | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.2.0/AgySwarm-0.2.0-win-arm64-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.2.0/AgySwarm-0.2.0-win-arm64.zip) |
+| macOS 13.5+ | [Intel DMG](https://github.com/nickthelegend/agyswarm/releases/download/v0.2.0/AgySwarm-0.2.0-darwin-x64.dmg) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.2.0/AgySwarm-0.2.0-darwin-x64.zip) | [Apple silicon DMG](https://github.com/nickthelegend/agyswarm/releases/download/v0.2.0/AgySwarm-0.2.0-darwin-arm64.dmg) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.2.0/AgySwarm-0.2.0-darwin-arm64.zip) |
+| Linux (glibc) | [DEB](https://github.com/nickthelegend/agyswarm/releases/download/v0.2.0/AgySwarm-0.2.0-linux-x64.deb) · [RPM](https://github.com/nickthelegend/agyswarm/releases/download/v0.2.0/AgySwarm-0.2.0-linux-x64.rpm) · [tar.gz](https://github.com/nickthelegend/agyswarm/releases/download/v0.2.0/AgySwarm-0.2.0-linux-x64.tar.gz) | [DEB](https://github.com/nickthelegend/agyswarm/releases/download/v0.2.0/AgySwarm-0.2.0-linux-arm64.deb) · [RPM](https://github.com/nickthelegend/agyswarm/releases/download/v0.2.0/AgySwarm-0.2.0-linux-arm64.rpm) · [tar.gz](https://github.com/nickthelegend/agyswarm/releases/download/v0.2.0/AgySwarm-0.2.0-linux-arm64.tar.gz) |
+
+[All releases](https://github.com/nickthelegend/agyswarm/releases) · [SHA256SUMS](https://github.com/nickthelegend/agyswarm/releases/download/v0.2.0/SHA256SUMS) · [Source](https://github.com/nickthelegend/agyswarm/releases/download/v0.2.0/AgySwarm-0.2.0-source.zip) · [npm tarball](https://github.com/nickthelegend/agyswarm/releases/download/v0.2.0/agyswarm-0.2.0.tgz)
+
+The desktop packages include Node.js. The Windows binaries are unsigned and the Mac application is ad-hoc signed without Apple notarization. Your OS may warn or block opening them. Compare the SHA-256 digest with SHA256SUMS using `Get-FileHash .\filename` in PowerShell, `shasum -a 256 filename` on macOS or `sha256sum filename` on Linux.
+
 ![AgySwarm board with four simulated sessions](docs/board.png)
 
 ## First run
 
-Use the **Windows x64** or **macOS Apple silicon** portable ZIP. Extract it completely. Open **Launch.cmd** on Windows or **Launch.command** on Mac. Keep that terminal open while using the app. The ZIP includes Node.js. The launchers are unsigned. For a preview without signing in, run `./Launch.command --demo` on Mac or `.\Launch.cmd --demo` in Windows PowerShell. Run the same launcher with `doctor` to check Git, Antigravity and Docker.
+- **Windows** — Run Setup for your account and open AgySwarm from Start. For a portable installation, extract the entire ZIP and open `Launch.cmd`.
+- **Mac** — Open the DMG, drag AgySwarm into Applications and open the app. In an extracted portable ZIP, open `Launch.command`.
+- **Linux** — Install the downloaded package with `sudo apt install ./AgySwarm-0.2.0-linux-x64.deb` or `sudo dnf install ./AgySwarm-0.2.0-linux-x64.rpm`, substituting the actual filename. Run `agyswarm` or use the desktop entry. For the tarball, extract the folder and run `./agyswarm`. A graphical terminal and desktop keyring are recommended for sign-in. You can paste a project path if Zenity is unavailable.
+
+Keep the terminal open while working in the browser. To preview without signing in, run `./Launch.command --demo` on Mac, `.\Launch.cmd --demo` in Windows PowerShell or `./agyswarm --demo` in the Linux portable folder. Use the same launcher with `doctor` to check Git, Antigravity and Docker.
 
 To use a separate copy of the official Antigravity CLI just for this app, run `.\Launch.cmd install-cli` or `./Launch.command install-cli` once. This optional command downloads version 1.6.4 from Google, checks its SHA-512 digest and places it in the app’s local data directory. It leaves your system CLI and shell settings alone. Use it if your existing CLI lacks browser links. Restart AgySwarm after installation.
 
-For a source checkout on either system, install Node.js 22.18 or newer, then run the following from the project root.
+For a source checkout on any supported system, install Node.js 22.18 or newer, then run the following from the project root.
 
 ```sh
 npm ci
@@ -24,7 +40,7 @@ The offline demo uses simulated sessions, diffs and counters. It never opens a r
 
 ## Check this computer
 
-Choose **System check** on the welcome screen or in the sidebar to test Git, Antigravity CLI and Docker. The checks run locally when you open the dialog or click **Check again**. A demo check shows simulated results. If the native CLI is missing on Windows or macOS, **Install for AgySwarm only** asks for confirmation before downloading. Restart after installation. Docker is optional for a single native account.
+Choose **System check** on the welcome screen or in the sidebar to test Git, Antigravity CLI and Docker. The checks run locally when you open the dialog or click **Check again**. A demo check shows simulated results. If the native CLI is missing on a supported system, **Install for AgySwarm only** asks for confirmation before downloading. Restart after installation. Docker is optional for a single native account.
 
 ## Connect accounts
 
@@ -103,7 +119,7 @@ npm run ui-test
 npm pack
 ```
 
-Run `bash docker/smoke.sh` on a Docker-enabled Linux or macOS machine to exercise disposable workers. Run `npm run portable` on a Mac or Linux host with curl, tar, unzip and zip to create both archives in `release/`. The build verifies the pinned Node.js downloads against their checksums. The CI workflow targets Windows, macOS and Linux. The test suite uses temporary repositories and controlled CLI fixtures. No Google subscription is needed for tests.
+Run `bash docker/smoke.sh` on a Docker-enabled Linux or macOS machine to exercise disposable workers. Run `npm run portable` on a Mac or Linux host with curl, tar, unzip and zip to create all six portable ZIPs in `release/`. The build verifies the pinned Node.js downloads against their checksums. To build a single target, use `npm run portable -- --target win-x64` or substitute another OS and architecture. The [Desktop installers workflow](.github/workflows/release.yml) builds and tests the desktop files for each target, assembles checksums and optionally creates a draft release from main. The packaging scripts are `bash scripts/windows.sh` (Ubuntu with NSIS), `bash scripts/macos.sh` (Mac with Xcode command-line tools) and `bash scripts/linux.sh` (Ubuntu with the tools listed in that file). Each accepts an optional architecture, `x64` or `arm64`. The test suite uses temporary repositories and controlled CLI fixtures. No Google subscription is needed for tests.
 
 Additional checks after building are available for local integrations.
 

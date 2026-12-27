@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=AgySwarm
+Comment=Manage Antigravity coding sessions and review project changes
+TryExec=agyswarm
+Exec=agyswarm
+Icon=agyswarm
+Terminal=true
+Categories=Development;
+Keywords=Antigravity;Coding;Git;

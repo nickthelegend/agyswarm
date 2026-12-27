@@ -25,24 +25,29 @@ const root = resolve(import.meta.dirname, '..')
 const release = join(root, 'release')
 const cache = join(release, 'cache')
 const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
-const { values } = parseArgs({ options: { 'fetch-only': { type: 'boolean' } } })
+const { values } = parseArgs({ options: { 'fetch-only': { type: 'boolean' }, target: { type: 'string' } } })
 const nodeVersion = 'v24.24.0'
-const targets = [
-  {
-    platform: 'win-x64',
-    sha256: '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc',
-    extension: '.zip',
-    binary: 'node.exe',
-    launcher: 'Launch.cmd',
-  },
-  {
-    platform: 'darwin-arm64',
-    sha256: 'a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14',
-    extension: '.tar.gz',
-    binary: 'bin/node',
-    launcher: 'Launch.command',
-  },
-]
+const digests = {
+  'win-x64': '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc',
+  'win-arm64': 'e182bd1026a6811c5ef22d8380dcc0bbb78006f752ee911f830f9b418e0da22f',
+  'darwin-arm64': 'a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14',
+  'darwin-x64': '584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272',
+  'linux-arm64': 'b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8',
+  'linux-x64': 'dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937',
+}
+const targets = Object.entries(digests)
+  .filter(([platform]) => !values.target || platform === values.target)
+  .map(([platform, sha256]) => {
+    const win = platform.startsWith('win-')
+    return {
+      platform,
+      sha256,
+      extension: win ? '.zip' : '.tar.gz',
+      binary: win ? 'node.exe' : 'bin/node',
+      launcher: win ? 'Launch.cmd' : 'Launch.command',
+    }
+  })
+if (!targets.length) throw new Error('Unsupported platform ' + values.target)
 
 async function checksum(file) {
   const hash = createHash('sha256')
@@ -117,7 +122,7 @@ function bundle(target) {
   const zip = name + '.zip'
   try {
     mkdirSync(join(folder, 'runtime'), { recursive: true })
-    const binary = target.platform === 'win-x64' ? 'node.exe' : 'node'
+    const binary = target.platform.startsWith('win-') ? 'node.exe' : 'node'
     extractMember(target, target.binary, join(folder, 'runtime', binary))
     extractMember(target, 'LICENSE', join(folder, 'runtime', 'LICENSE'))
     for (const dir of ['dist/src', 'dist/public', 'docker', 'docs']) copy(folder, dir)
@@ -165,7 +170,7 @@ function bundle(target) {
 }
 
 if (process.platform !== 'darwin' && process.platform !== 'linux') {
-  throw new Error('Build the Windows and macOS packages on macOS or Linux.')
+  throw new Error('Build portable packages on macOS or Linux.')
 }
 if (!values['fetch-only']) {
   for (const file of [

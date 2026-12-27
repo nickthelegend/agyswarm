@@ -7,7 +7,7 @@ import { CopyLine, Dialog, Problem, Spinner } from './ui.js'
 import './health.css'
 
 type Tool = { id: 'git' | 'agy' | 'docker'; name: string; ok: boolean; detail: string; hint?: string }
-type Report = { checks: Tool[]; demo: boolean }
+type Report = { checks: Tool[]; demo: boolean; installSupported: boolean }
 type Installed = { installed: true; restart: boolean }
 
 /* An install outlives the dialog, so closing and reopening it never starts a second one. */
@@ -110,6 +110,7 @@ function Health({ profiles, demo }: { profiles: Profile[]; demo: boolean }) {
               tool={tool}
               {...need(tool, checks, profiles)}
               demo={sample}
+              installSupported={report.installSupported}
               onInstalled={check}
             />
           ))}
@@ -149,6 +150,7 @@ function ToolRow(props: {
   required: boolean
   why: string
   demo: boolean
+  installSupported: boolean
   onInstalled: () => Promise<void>
 }) {
   const { tool, required, why, demo, onInstalled } = props
@@ -184,14 +186,24 @@ function ToolRow(props: {
             {done}
           </p>
         )}
-        {tool.id === 'agy' && !tool.ok && !restart && <Install demo={demo} onDone={finish} />}
+        {tool.id === 'agy' && !tool.ok && !restart && (
+          <Install supported={props.installSupported} demo={demo} onDone={finish} />
+        )}
       </div>
     </li>
   )
 }
 
 /** Nothing downloads until the second, explicit press. */
-function Install({ demo, onDone }: { demo: boolean; onDone: (result: Installed) => void }) {
+function Install({
+  demo,
+  onDone,
+  supported,
+}: {
+  demo: boolean
+  supported: boolean
+  onDone: (result: Installed) => void
+}) {
   // Undefined until first used, so focus only returns to the link after a visit.
   const [asking, setAsking] = useState<boolean | undefined>(() => (installing ? true : undefined))
   const [terminal, setTerminal] = useState(false)
@@ -201,9 +213,9 @@ function Install({ demo, onDone }: { demo: boolean; onDone: (result: Installed) 
   const windows = /windows/i.test(navigator.userAgent)
   const blocked = demo
     ? 'Installing is off in the demo.'
-    : windows || /macintosh/i.test(navigator.userAgent)
+    : supported
       ? ''
-      : 'Installing works on Windows and macOS.'
+      : 'Use a system installation of Antigravity CLI on this platform.'
 
   const start = () =>
     void run('install', async () => {

@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+# Works both as ./agyswarm in a portable extraction and through /usr/bin.
+base=$(dirname "$(readlink -f "$0")")
+exec "$base/Launch.command" "$@"

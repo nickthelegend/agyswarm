@@ -119,7 +119,7 @@ test('sensitive names, symlinks, binary data and oversized files stay out of bot
   for (const file of restricted) write(file, 'fixture')
   write('src/ok.ts', 'x'.repeat(16 * 1024))
   write('big.txt', 'x'.repeat(16 * 1024 + 1))
-  write('nul.txt', Buffer.from([1, 0, 2]))
+  write('contains-nul.txt', Buffer.from([1, 0, 2]))
   write('invalid.txt', Buffer.from([0xff]))
   write('media.png', 'file')
   write('stub.txt', 'version https://git-lfs.github.com/spec/v1\n')
@@ -131,7 +131,7 @@ test('sensitive names, symlinks, binary data and oversized files stay out of bot
   git(root, 'commit', '-qm', 'Add a symlink')
   assert.deepEqual(await searchFiles(root, ''), ['src/ok.ts'])
   for (const path of restricted) await assert.rejects(fileContext(root, [path]), /Secret/)
-  for (const path of ['nul.txt', 'invalid.txt', 'media.png', 'stub.txt', 'marker.txt']) {
+  for (const path of ['contains-nul.txt', 'invalid.txt', 'media.png', 'stub.txt', 'marker.txt']) {
     await assert.rejects(fileContext(root, [path]), /Binary/)
   }
   await assert.rejects(fileContext(root, ['link']), /Symbolic links/)

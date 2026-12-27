@@ -1,0 +1,149 @@
+name: Desktop installers
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        type: boolean
+        description: Create a draft GitHub release after verification
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  package:
+    name: Build ${{ matrix.platform }}-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: win, arch: x64, host: ubuntu-latest}
+          - {platform: win, arch: arm64, host: ubuntu-latest}
+          - {platform: darwin, arch: arm64, host: macos-latest}
+          - {platform: darwin, arch: x64, host: macos-15-intel}
+          - {platform: linux, arch: x64, host: ubuntu-latest}
+          - {platform: linux, arch: arm64, host: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install NSIS
+        if: matrix.platform == 'win'
+        run: sudo apt-get update -qq && sudo apt-get install -y nsis unzip
+      - name: Install Linux packaging tools
+        if: matrix.platform == 'linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y rpm rpm2cpio cpio desktop-file-utils binutils unzip dpkg-dev
+      - run: npm ci
+      - run: npm run portable -- --target ${{ matrix.platform }}-${{ matrix.arch }}
+      - name: Launch demo and clean workspace
+        if: matrix.platform != 'win'
+        run: npm run verify:portable
+      - if: matrix.platform == 'win'
+        run: bash scripts/windows.sh ${{ matrix.arch }}
+      - if: matrix.platform == 'darwin'
+        run: bash scripts/macos.sh ${{ matrix.arch }}
+      - if: matrix.platform == 'linux'
+        run: |
+          bash scripts/linux.sh ${{ matrix.arch }}
+          sudo dpkg -i release/*.deb
+          agyswarm --help
+          sudo dpkg -r agyswarm
+          test ! -e /usr/bin/agyswarm
+          test ! -d /opt/agyswarm
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ matrix.platform }}-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            release/AgySwarm-*
+            !release/AgySwarm-*-linux-*.zip
+          compression-level: 0
+          retention-days: 2
+  windows:
+    name: Install and launch on Windows ${{ matrix.arch }}
+    needs: package
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: x64, host: windows-latest}
+          - {arch: arm64, host: windows-11-arm}
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          architecture: ${{ matrix.arch }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-win-${{ matrix.arch }}
+          path: release
+      - run: node scripts/verify-portable.mjs
+      - run: pwsh -NoProfile -File packaging/windows/smoke.ps1
+  source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: |
+          mkdir release
+          version=$(node -p "require('./package.json').version")
+          git archive --format=zip --prefix="AgySwarm-$version/" -o "release/AgySwarm-$version-source.zip" HEAD
+          npm pack --pack-destination release
+          npm install --ignore-scripts --offline --prefix "$RUNNER_TEMP/app" release/*.tgz
+          "$RUNNER_TEMP/app/node_modules/.bin/agyswarm" --help
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-source
+          path: release/*
+          if-no-files-found: error
+          retention-days: 2
+  draft:
+    needs: [windows, source, package]
+    if: inputs.draft && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: release
+      - name: Validate files and draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          cd release
+          base=AgySwarm-$version
+          files=("$base"-win-{x64,arm64}{.zip,-Setup.exe} "$base"-darwin-{x64,arm64}.{dmg,zip}
+                 "$base"-linux-{x64,arm64}.{deb,rpm,tar.gz} "$base-source.zip" "agyswarm-$version.tgz")
+          test "${#files[@]}" = 16
+          for f in "${files[@]}"; do test -s "$f"; done
+          sha256sum "${files[@]}" > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          gh release create "v$version" --target "$GITHUB_SHA" --draft --title "AgySwarm v$version" \
+            --notes-file ../.github/release-notes.md "${files[@]}" SHA256SUMS
