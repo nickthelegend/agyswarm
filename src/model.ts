@@ -1,10 +1,12 @@
 import type { Worktree } from './worktrees.js'
 
+export type Edition = 'standalone' | 'wsl' | 'docker'
 export type Profile = {
+  remembered?: boolean
   paused?: boolean
   id: string
   name: string
-  runner: 'native' | 'private' | 'docker'
+  runner: 'native' | 'private' | 'standalone' | 'docker'
   model: string
   models: string[]
   plan: string
@@ -12,6 +14,9 @@ export type Profile = {
   error?: string
   quota?: string
   quotaError?: string
+}
+export function isIsolated(runner: unknown): runner is 'private' | 'standalone' {
+  return runner === 'private' || runner === 'standalone'
 }
 export type Project = { id: string; name: string; root: string; branch: string; base: string; dirty: boolean }
 export type Usage = { input?: number; output?: number; total?: number; cached?: number; reasoning?: number }
@@ -69,6 +74,7 @@ export type Message = {
 }
 export type State = {
   desktop?: boolean
+  edition?: Edition
   threads?: { id: string; project: string; title: string }[]
   messages: Message[]
   profiles: Profile[]

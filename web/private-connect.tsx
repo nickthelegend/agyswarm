@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Download, ExternalLink, LogIn, Power, RefreshCw } from 'lucide-react'
 import type { Profile } from '../src/model.js'
 import { call, notify, useAction } from './api.js'
@@ -8,7 +8,8 @@ import { Problem, Spinner } from './ui.js'
 
 type Platform = 'win32' | 'darwin' | 'linux'
 type PrivateStatus = { platform: Platform; ready: boolean; error?: string }
-type PrivateLink = { waiting: boolean; checked?: boolean; url?: string; error?: string }
+/** `restoring` means a saved sign-in is being checked, so there is no link to open. */
+type PrivateLink = { waiting: boolean; restoring?: boolean; checked?: boolean; url?: string; error?: string }
 
 /* Setup outlives the panel, so closing and reopening it never starts a second one.
    It has no time limit: a first download can take minutes. */
@@ -23,7 +24,17 @@ function setUp(id: string): Promise<PrivateStatus> {
 }
 
 /** Exactly what pressing Set up agrees to, and what has to be there first. */
-const plans: Record<Platform, { steps: string[]; needs: string; link?: { label: string; href: string } }> = {
+type Plan = { steps: string[]; needs: string; link?: { label: string; href: string } }
+const standalonePlan: Plan = {
+  steps: [
+    'Downloads and verifies QEMU and Ubuntu, about 580 MB with Google’s CLI, plus Linux packages.',
+    'Creates an Ubuntu VM in AgySwarm’s data folder, with Google’s Antigravity CLI inside. AgySwarm manages it.',
+    'Sends a clone of your project into the VM for each task.',
+  ],
+  needs:
+    'Allow several GB of disk space. QEMU uses software emulation, so work can be slow. Uses Windows OpenSSH Client, tar and Git. No Docker, WSL or Lima.',
+}
+const plans: Record<Platform, Plan> = {
   win32: {
     steps: [
       'Downloads and verifies Google’s Antigravity CLI for Linux.',
@@ -47,6 +58,52 @@ const plans: Record<Platform, { steps: string[]; needs: string; link?: { label: 
   },
 }
 
+const STAGE_POLL = 2000
+
+/** What Standalone is doing right now, in the server's own words. Mount it only while that work runs. */
+function Stage({ id }: { id: string }) {
+  const [stage, setStage] = useState('')
+  useEffect(() => {
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    // Each request waits for the last. A missed one keeps the stage already shown.
+    const poll = async () => {
+      try {
+        const next = await call<{ stage?: string }>('private-progress', { id })
+        if (stopped) return
+        setStage(next?.stage ?? '')
+      } catch {
+        if (stopped) return
+      }
+      timer = setTimeout(() => void poll(), STAGE_POLL)
+    }
+    void poll()
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+    }
+  }, [id])
+  // Only the step is live, so a moving byte count isn't read out every two seconds.
+  const split = stage.indexOf(' · ')
+  const step = split < 0 ? stage : stage.slice(0, split)
+  return (
+    <p className={stage ? 'quiet' : 'sr'} style={{ fontVariantNumeric: 'tabular-nums' }}>
+      <span aria-live="polite">{step}</span>
+      {stage.slice(step.length)}
+    </p>
+  )
+}
+
+/** Standalone may have to start its VM before it can check anything. */
+function Waking({ id }: { id: string }) {
+  return (
+    <>
+      <Stage key={id} id={id} />
+      <p className="quiet">After a restart, this can take several minutes.</p>
+    </>
+  )
+}
+
 /** A separate Google account: set up once, then sign in through any browser on this computer. */
 export function PrivateConnect({
   profile,
@@ -58,6 +115,7 @@ export function PrivateConnect({
   onLocal?: () => void
 }) {
   const { id } = profile
+  const standalone = profile.runner === 'standalone'
   const signedIn = isReady(profile)
   // A catalog refresh can fail while the session and keyring are still live.
   const connected = !!profile.checkedAt
@@ -67,6 +125,14 @@ export function PrivateConnect({
   const [offered, setOffered] = useState(false)
   const [linkError, setLinkError] = useState('')
   const [leaving, setLeaving] = useState(false)
+  const [restoring, setRestoring] = useState(false)
+  const [remember, setRemember] = useState(true)
+  const note = useId()
+  // Only Windows can protect a saved sign-in. Everywhere else it ends with AgySwarm.
+  const canRemember = status?.platform === 'win32'
+  const saved = profile.remembered === true
+  // A saved sign-in only ends by signing out, so a failed reconnect can't untick it.
+  const keep = saved || remember
   const attempt = useRef(0)
   const alive = useRef(true)
   // Separate, so a slow setup check never blocks cancelling a sign-in.
@@ -110,7 +176,9 @@ export function PrivateConnect({
     const seen = attempt.current
     call<PrivateLink>('login-link', { id })
       .then((link) => {
-        if (!stopped && attempt.current === seen && link.waiting) setPolling(true)
+        if (stopped || attempt.current !== seen || !link.waiting) return
+        setRestoring(!!link.restoring)
+        setPolling(true)
       })
       .catch(() => undefined)
     return () => {
@@ -123,6 +191,7 @@ export function PrivateConnect({
     setPolling(false)
     setUrl('')
     setOffered(false)
+    setRestoring(false)
     setLinkError('')
     setLeaving(false)
   }, [])
@@ -139,7 +208,7 @@ export function PrivateConnect({
     void run('login', async () => {
       reset()
       try {
-        await call('login', { id })
+        await call('login', canRemember ? { id, remember: keep } : { id })
         setPolling(true)
       } catch (cause) {
         // Linux may have stopped since the last look.
@@ -170,12 +239,14 @@ export function PrivateConnect({
     let stopped = false
     let failures = 0
     let timer: ReturnType<typeof setTimeout> | undefined
-    const deadline = Date.now() + LINK_LIMIT
+    let deadline = Date.now() + LINK_LIMIT
+    let wasRestoring = false
     const stop = (message = '') => {
       stopped = true
       setPolling(false)
       setUrl('')
       setOffered(false)
+      setRestoring(false)
       setLinkError(message)
     }
     // Giving up here must also end the CLI's own wait, or a retry would meet the old one.
@@ -195,6 +266,10 @@ export function PrivateConnect({
           if (!link.checked) void refresh()
           return
         }
+        // Someone who now has to sign in gets the full time to do it.
+        if (wasRestoring && !link.restoring) deadline = Date.now() + LINK_LIMIT
+        wasRestoring = !!link.restoring
+        setRestoring(wasRestoring)
         if (link.url && !isGoogleLink(link.url)) return abandon('That wasn’t a Google link. Try again.')
         setUrl(link.url ?? '')
         if (link.url) setOffered(true)
@@ -233,8 +308,15 @@ export function PrivateConnect({
         <div className="browser-link">
           <p className="link-wait" role="status">
             <Spinner />
-            {url ? 'Waiting for Google' : offered ? 'Checking sign-in' : 'Getting your sign-in link'}
+            {url
+              ? 'Waiting for Google'
+              : restoring
+                ? 'Checking saved sign-in'
+                : offered
+                  ? 'Checking sign-in'
+                  : 'Getting your sign-in link'}
           </p>
+          {standalone && restoring && !url && <Waking id={id} />}
           {url && <BrowserLink key={url} url={url} automatic />}
           <button type="button" className="button" disabled={!!busy} onClick={cancel}>
             {busy === 'cancel' && <Spinner />}
@@ -254,13 +336,14 @@ export function PrivateConnect({
             <Spinner />
             Setting up this worker
           </p>
+          {standalone && <Stage key={id} id={id} />}
           <p className="quiet">This can take several minutes. Keep AgySwarm running.</p>
         </div>
       </div>
     )
 
   if (status && !status.ready) {
-    const plan = plans[status.platform]
+    const plan = standalone ? standalonePlan : plans[status.platform]
     return (
       <div className="connect">
         <Problem>{signInProblem}</Problem>
@@ -277,7 +360,11 @@ export function PrivateConnect({
             ))}
           </ul>
           <p>{plan.needs} This can take several minutes.</p>
-          <p className="warn">Linux keeps accounts apart. It isn’t a security sandbox.</p>
+          <p className="warn">
+            {standalone
+              ? 'Use one Google account you trust per worker. This isn’t a security sandbox.'
+              : 'Linux keeps accounts apart. It isn’t a security sandbox.'}
+          </p>
           <div className="actions">
             <button
               type="button"
@@ -322,10 +409,13 @@ export function PrivateConnect({
             </button>
           </div>
         ) : (
-          <p className="link-wait" role="status">
-            <Spinner />
-            Checking this worker’s setup
-          </p>
+          <>
+            <p className="link-wait" role="status">
+              <Spinner />
+              Checking this worker’s setup
+            </p>
+            {standalone && <Waking id={id} />}
+          </>
         )}
       </div>
     )
@@ -333,8 +423,16 @@ export function PrivateConnect({
   if (connected && leaving)
     return (
       <div className="connect">
-        <div className="confirm" role="group" aria-label={'Disconnect ' + profile.name}>
-          <p>Disconnect this worker? Its sign-in ends, and you’ll need to sign in again to use it.</p>
+        <div
+          className="confirm"
+          role="group"
+          aria-label={(saved ? 'Sign out ' : 'Disconnect ') + profile.name}
+        >
+          <p>
+            {saved
+              ? 'Sign out of this worker? Its saved sign-in ends, and you’ll need to sign in again to use it.'
+              : 'Disconnect this worker? Its sign-in ends, and you’ll need to sign in again to use it.'}
+          </p>
           <Problem>{error}</Problem>
           <div className="actions">
             <button
@@ -348,7 +446,7 @@ export function PrivateConnect({
             </button>
             <button type="button" className="button primary" disabled={!!busy} onClick={disconnect}>
               {busy === 'stop' ? <Spinner /> : <Power size={16} aria-hidden="true" />}
-              Disconnect
+              {saved ? 'Sign out' : 'Disconnect'}
             </button>
           </div>
         </div>
@@ -357,6 +455,19 @@ export function PrivateConnect({
 
   return (
     <div className="connect">
+      {!connected && canRemember && (
+        <label className="remember">
+          <input
+            type="checkbox"
+            data-testid="remember"
+            checked={keep}
+            disabled={saved || !!busy}
+            aria-describedby={note}
+            onChange={(event) => setRemember(event.target.checked)}
+          />
+          Keep me signed in
+        </label>
+      )}
       <div className="actions">
         {!connected && (
           <button type="button" className="button primary" disabled={!!busy} onClick={login}>
@@ -373,7 +484,7 @@ export function PrivateConnect({
         {connected && (
           <button type="button" className="button" disabled={!!busy} onClick={() => setLeaving(true)}>
             <Power size={16} aria-hidden="true" />
-            Disconnect
+            {saved ? 'Sign out' : 'Disconnect'}
           </button>
         )}
       </div>
@@ -381,10 +492,16 @@ export function PrivateConnect({
         {busy === 'refresh' ? 'Checking sign-in' : ''}
       </p>
       <Problem>{signInProblem || (busy ? '' : profile.error) || setupError}</Problem>
-      <p className="quiet">
+      <p className="quiet" id={note}>
         {connected
-          ? 'Signed in until you disconnect or quit AgySwarm.'
-          : 'Use this worker’s own Google account. You’ll sign in again after AgySwarm quits.'}
+          ? saved
+            ? 'Stays signed in. Reconnects when AgySwarm opens again.'
+            : 'Signed in until you disconnect or quit AgySwarm.'
+          : canRemember && saved
+            ? 'This sign-in is saved. To turn that off, reconnect, then sign out.'
+            : canRemember && remember
+              ? 'Use this worker’s own Google account. It reconnects when AgySwarm opens again. Windows protects the key to its saved sign-in.'
+              : 'Use this worker’s own Google account. You’ll sign in again after AgySwarm quits.'}
       </p>
     </div>
   )

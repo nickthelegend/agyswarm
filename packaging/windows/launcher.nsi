@@ -1,13 +1,14 @@
 Unicode true
+!include "edition.nsh"
 Icon "AgySwarm.ico"
-Name "AgySwarm"
+Name "AgySwarm ${EDITION_LABEL}"
 OutFile "${PAYLOAD}/AgySwarm.exe"
 RequestExecutionLevel user
 SilentInstall silent
 AutoCloseWindow true
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "AgySwarm"
-VIAddVersionKey "FileDescription" "AgySwarm launcher"
+VIAddVersionKey "FileDescription" "AgySwarm ${EDITION_LABEL} launcher"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "AgySwarm contributors"
 !include "FileFunc.nsh"

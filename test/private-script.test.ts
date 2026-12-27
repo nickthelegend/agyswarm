@@ -186,3 +186,78 @@ esac
     assert.deepEqual(await inspect(b), second)
   },
 )
+
+// Exercise the actual D-Bus / GNOME lifecycle with an empty, disposable
+// collection. The only guest executable is true. Never read keyring items.
+test(
+  'remembered Linux keyrings require the original lock after a clean shutdown',
+  { skip: process.platform !== 'linux', timeout: 90000 },
+  async (t) => {
+    const missing = dependencies.filter((tool) => !path.split(':').some((dir) => existsSync(join(dir, tool))))
+    if (missing.length) return t.skip('Missing Linux worker dependencies: ' + missing.join(', '))
+    const home = mkdtempSync(join(tmpdir(), 'remembered worker '))
+    const hash = id()
+    const saved = join(home, '.local/share/agyswarm/lockers', hash, '.local/share/keyrings/login.keyring')
+    const key = Buffer.from(randomBytes(32).toString('hex') + '\n', 'ascii')
+    const other = Buffer.from(randomBytes(32).toString('hex') + '\n', 'ascii')
+    t.after(() => {
+      key.fill(0)
+      other.fill(0)
+      rmSync(home, { recursive: true, force: true })
+    })
+    const env = { HOME: home, PATH: path }
+    async function session(action: 'remember' | 'restore', line: Buffer, failure?: RegExp) {
+      const nonce = id()
+      const args = (mode: string) => [
+        '-c',
+        privateScript,
+        'agyswarm',
+        mode,
+        hash,
+        nonce,
+        '/bin/true',
+        '-',
+        '-',
+      ]
+      const child = spawn(bash, args(action), { env, timeout: 25000 })
+      const closed = once(child, 'close')
+      const output = createInterface({ input: child.stdout })
+      let diagnostic = ''
+      child.stderr.on('data', (chunk) => {
+        diagnostic += chunk
+      })
+      // A missing collection can fail before the supervisor reads stdin.
+      child.stdin.on('error', (error: NodeJS.ErrnoException) => assert.equal(error.code, 'EPIPE'))
+      try {
+        child.stdin.write(line)
+        const first = await output[Symbol.asyncIterator]().next()
+        if (failure) {
+          assert.ok(first.done, 'The worker reported ready without a valid saved keyring')
+          const [code, signal] = await closed
+          assert.ok(signal === null && code !== 0 && failure.test(diagnostic), 'Expected a keyring rejection')
+        } else {
+          assert.ok(first.value === 'AGYSWARM_READY', 'Expected an unlocked private collection')
+          // An independent cli invocation rechecks the live private collection
+          // while the supervisor's input pipe is still open.
+          const probe = spawnSync(bash, args('cli'), { env, timeout: 5000, stdio: 'ignore' })
+          assert.equal(probe.status, 0)
+        }
+      } finally {
+        child.stdin.end()
+        await closed
+      }
+      if (!failure) assert.equal((await closed)[0], 0)
+      const stopped = spawnSync(bash, args('cli'), { env, timeout: 5000, stdio: 'ignore' })
+      assert.ok(stopped.status !== null && stopped.status !== 0, 'An ended private session was still usable')
+    }
+
+    await session('restore', key, /Saved keyring unavailable/)
+    assert.equal(existsSync(saved), false)
+    await session('remember', key)
+    assert.ok(existsSync(saved))
+    await session('restore', key)
+    await session('restore', other, /Could not unlock/)
+    // A rejected attempt must leave the remembered collection usable.
+    await session('restore', key)
+  },
+)

@@ -1,4 +1,4 @@
-// Run on macOS or Linux, after npm run build. Requires curl, tar, unzip and zip.
+// Run on macOS or Linux, after npm run build. Requires curl, tar, unzip, zip and (for Windows) NSIS.
 // Pins from https://nodejs.org/dist/v24.24.0/SHASUMS256.txt. Verify every cache hit.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -115,8 +115,8 @@ function copy(folder, relative) {
   }
 }
 
-function bundle(target) {
-  const name = `AgySwarm-${version}-${target.platform}`
+function bundle(target, edition) {
+  const name = `AgySwarm-${version}-${target.platform}` + (edition ? '-' + edition : '')
   const stage = mkdtempSync(join(release, 'stage-'))
   const folder = join(stage, name)
   const zip = name + '.zip'
@@ -128,7 +128,13 @@ function bundle(target) {
     for (const dir of ['dist/src', 'dist/public', 'docker', 'docs']) copy(folder, dir)
     writeFileSync(
       join(folder, 'package.json'),
-      JSON.stringify({ name: 'agyswarm', version, type: 'module', license: 'MIT' }) + '\n',
+      JSON.stringify({
+        name: 'agyswarm',
+        version,
+        type: 'module',
+        license: 'MIT',
+        agyswarmEdition: edition,
+      }) + '\n',
     )
     for (const file of [
       'LICENSE',
@@ -140,12 +146,23 @@ function bundle(target) {
       copyFileSync(join(root, file), join(folder, file))
     }
 
+    // Include the same terminal-free launcher in the ZIP and the installed app.
+    if (edition) {
+      for (const file of ['AgySwarm.ico', 'launcher.nsi', 'edition.nsh'])
+        copyFileSync(join(root, 'packaging/windows', file), join(stage, file))
+      execFileSync(
+        'makensis',
+        ['-V2', '-DVERSION=' + version, '-DPAYLOAD=' + name, '-DEDITION=' + edition, 'launcher.nsi'],
+        { cwd: stage, stdio: 'inherit', env: { ...process.env, SOURCE_DATE_EPOCH: '946684800' } },
+      )
+    }
     // Fixed modes, timestamps, ordering and no UID or extended attributes.
     const files = readdirSync(folder, { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile())
       .map((entry) => relative(folder, join(entry.parentPath, entry.name)))
       .sort()
     const executable = new Set([
+      'AgySwarm.exe',
       'Launch.command',
       'dist/src/cli.js',
       'runtime/' + binary,
@@ -185,5 +202,8 @@ if (!values['fetch-only']) {
 mkdirSync(cache, { recursive: true })
 for (const target of targets) {
   const verified = await fetchRuntime(target)
-  if (!values['fetch-only']) bundle(verified)
+  if (values['fetch-only']) continue
+  if (target.platform.startsWith('win-')) {
+    for (const edition of ['standalone', 'wsl', 'docker']) bundle(verified, edition)
+  } else bundle(verified)
 }

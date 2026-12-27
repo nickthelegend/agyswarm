@@ -36,7 +36,7 @@ jobs:
           cache: npm
       - name: Install NSIS
         if: matrix.platform == 'win'
-        run: sudo apt-get update -qq && sudo apt-get install -y nsis unzip
+        run: sudo apt-get update -qq && sudo apt-get install -y nsis unzip zip
       - name: Install Linux packaging tools
         if: matrix.platform == 'linux'
         run: sudo apt-get update -qq && sudo apt-get install -y rpm rpm2cpio cpio desktop-file-utils binutils unzip dpkg-dev
@@ -86,7 +86,7 @@ jobs:
           - {arch: x64, host: windows-latest}
           - {arch: arm64, host: windows-11-arm}
     runs-on: ${{ matrix.host }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
@@ -100,7 +100,12 @@ jobs:
           name: desktop-win-${{ matrix.arch }}
           path: release
       - run: node scripts/verify-portable.mjs
-      - run: pwsh -NoProfile -File packaging/windows/smoke.ps1
+      - name: Install, launch, upgrade and remove each Windows edition
+        shell: pwsh
+        run: |
+          ./packaging/windows/smoke.ps1 -Arch '${{ matrix.arch }}' -Edition standalone
+          ./packaging/windows/smoke.ps1 -Arch '${{ matrix.arch }}' -Edition wsl -CheckUpgrade
+          ./packaging/windows/smoke.ps1 -Arch '${{ matrix.arch }}' -Edition docker
   source:
     runs-on: ubuntu-latest
     steps:
@@ -148,9 +153,11 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           cd release
           base=AgySwarm-$version
-          files=("$base"-win-{x64,arm64}{.zip,-Setup.exe} "$base"-darwin-{x64,arm64}.{dmg,zip}
+          files=("$base"-win-{x64,arm64}-{standalone,wsl,docker}{.zip,-Setup.exe}
+                 "$base"-darwin-{x64,arm64}.{dmg,zip}
                  "$base"-linux-{x64,arm64}.{deb,rpm,tar.gz} "$base-source.zip" "agyswarm-$version.tgz")
-          test "${#files[@]}" = 16
+          test "${#files[@]}" = 24
+          test "$(find . -type f | wc -l)" -eq "${#files[@]}"
           for f in "${files[@]}"; do test -s "$f"; done
           sha256sum "${files[@]}" > SHA256SUMS
           sha256sum --check SHA256SUMS

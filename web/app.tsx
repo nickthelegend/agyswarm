@@ -27,7 +27,10 @@ import { Thread } from './thread.js'
 import { Dialog, Mark, Spinner } from './ui.js'
 
 type View = 'board' | 'thread'
-type Modal = { kind: 'task' } | { kind: 'project' } | { kind: 'account'; profile?: Profile; local?: boolean }
+type Modal =
+  | { kind: 'task' }
+  | { kind: 'project' }
+  | { kind: 'account'; profile?: Profile; local?: boolean; withoutDocker?: boolean }
 
 const views = [
   { id: 'board', label: 'Board', icon: SquareKanban },
@@ -273,6 +276,7 @@ function Workspace({ state, offline }: { state: State; offline: boolean }) {
           profiles={state.profiles}
           demo={state.demo}
           desktop={state.desktop}
+          edition={state.edition}
         />
         <footer>
           <span className={'link' + (offline ? ' lost' : '')}>
@@ -358,7 +362,7 @@ function Workspace({ state, offline }: { state: State; offline: boolean }) {
           project={project}
           focus={focus}
           onFocus={open}
-          onAddPrivate={() => setModal({ kind: 'account' })}
+          onAddPrivate={() => setModal({ kind: 'account', withoutDocker: true })}
           onAddLocal={() => setModal({ kind: 'account', local: true })}
           onEdit={(profile) => setModal({ kind: 'account', profile })}
           onClose={close}
@@ -430,7 +434,9 @@ function Workspace({ state, offline }: { state: State; offline: boolean }) {
           <AccountForm
             profiles={state.profiles}
             profile={modal.profile}
+            edition={state.edition}
             local={modal.local}
+            withoutDocker={modal.withoutDocker}
             demo={state.demo}
             onDone={(profile) => {
               setModal(undefined)

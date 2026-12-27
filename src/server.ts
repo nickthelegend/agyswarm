@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage } from 'node:http'
 import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
+import { readEdition } from './edition.js'
 import type { Engine } from './engine.js'
 
 async function payload(req: IncomingMessage) {
@@ -26,6 +27,7 @@ const mime: Record<string, string> = {
   '.svg': 'image/svg+xml',
 }
 export async function serve(engine: Engine, port = 0, quit?: () => void) {
+  const edition = readEdition()
   const key = randomBytes(32).toString('hex')
   let host = ''
   const server = createServer(async (req, res) => {
@@ -48,7 +50,7 @@ export async function serve(engine: Engine, port = 0, quit?: () => void) {
         return json(401, { error: 'Reopen AgySwarm to get a fresh private link.' })
       try {
         if (route === '/api/state' && req.method === 'GET')
-          return json(200, { ...engine.state, desktop: quit ? true : undefined })
+          return json(200, { ...engine.state, edition, desktop: quit ? true : undefined })
         if (req.method !== 'POST') return json(405, { error: 'Expected a POST request.' })
         const data = await payload(req)
         if (route === '/api/quit') {

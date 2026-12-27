@@ -7,6 +7,9 @@ import { delimiter, isAbsolute, join, parse } from 'node:path'
 import { createInterface } from 'node:readline'
 import { promisify, stripVTControlCharacters } from 'node:util'
 import { cancelDocker, dockerCommand } from './docker.js'
+import { isIsolated } from './model.js'
+import { bundleCommand, guestFlags } from './bundle-vm.js'
+import { stageGuest } from './guest-worktree.js'
 import { privateCommand, cancelPrivate, jobId } from './private.js'
 import type { Profile, Usage as TokenUsage } from './model.js'
 
@@ -120,7 +123,7 @@ export function profileEnv(home: string): NodeJS.ProcessEnv {
 }
 
 export function command(home: string, runner: Runner, cwd?: string, interactive = false, id?: string) {
-  if (runner === 'private') return privateCommand(home, cwd, id)
+  if (isIsolated(runner)) return privateCommand(home, cwd, id)
   if (runner !== 'native' && runner !== 'docker') throw new Error('Unsupported worker type.')
   if (runner === 'docker') return { ...dockerCommand(home, cwd, interactive), cwd: home }
   mkdirSync(home, { recursive: true, mode: 0o700 })
@@ -140,10 +143,10 @@ function diagnostic(message: string) {
 
 async function report(home: string, runner: Runner, flags: string[]): Promise<string> {
   const { bin, args, ...options } = command(home, runner)
-  const child = execute(bin, [...args, ...flags], {
+  const child = execute(bin, [...args, ...(runner === 'standalone' ? guestFlags(flags) : flags)], {
     ...options,
     encoding: 'utf8',
-    timeout: 25_000,
+    timeout: runner === 'standalone' ? 90000 : 25000,
     windowsHide: true,
   })
   child.child.stdin?.end()
@@ -152,16 +155,33 @@ async function report(home: string, runner: Runner, flags: string[]): Promise<st
     return stripVTControlCharacters(flags[0] === '--help' ? stdout + '\n' + stderr : stdout).trim()
   } catch (error) {
     const e = error as Error & { stderr?: string; killed?: boolean }
-    if (e.killed) throw new Error('Antigravity did not respond in 25 seconds.')
+    if (e.killed)
+      throw new Error(
+        runner === 'standalone'
+          ? 'The Standalone worker timed out.'
+          : 'Antigravity did not respond in 25 seconds.',
+      )
     throw new Error(
-      diagnostic(e.stderr || (runner === 'private' ? 'Check the private Linux session.' : e.message)) ||
+      diagnostic(e.stderr || (isIsolated(runner) ? 'Check the private Linux session.' : e.message)) ||
         'Antigravity command failed.',
     )
   }
 }
 
+// The CLI alone queries or clears the account inside its current isolated environment.
+export async function privateSignedIn(home: string, runner: 'private' | 'standalone') {
+  try {
+    await report(home, runner, ['login', '--status'])
+    return true
+  } catch {
+    return false
+  }
+}
+export async function signOutPrivate(home: string, runner: 'private' | 'standalone') {
+  await report(home, runner, ['logout'])
+}
 export async function login(home: string, runner: Runner = 'native'): Promise<number> {
-  if (runner === 'private') throw new Error('Use AgySwarm to sign in to a private worker.')
+  if (isIsolated(runner)) throw new Error('Use AgySwarm to sign in to a private worker.')
   const { bin, args, ...options } = command(home, runner, undefined, true)
   if (runner === 'docker') args.push('login', '--no-browser')
   else if (/^\s*login\s/m.test(await report(home, runner, ['--help']))) args.push('login')
@@ -360,9 +380,9 @@ export class AgyTurn {
 async function interrupt(child: ChildProcess, home: string, runner: Runner, id: string) {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return
   const pid = child.pid
-  if (runner === 'docker' || runner === 'private') {
+  if (runner === 'docker' || isIsolated(runner)) {
     try {
-      if (runner === 'private') await cancelPrivate(home, id)
+      if (isIsolated(runner)) await cancelPrivate(home, id)
       else await cancelDocker(home)
     } finally {
       // Give the worker a chance to flush and close its pipes after the supervisor
@@ -399,6 +419,17 @@ async function interrupt(child: ChildProcess, home: string, runner: Runner, id: 
 }
 
 export async function runAgy(options: AgyOptions): Promise<void> {
+  if (options.runner !== 'standalone') return executeTurn(options)
+  options.signal.throwIfAborted()
+  const stage = await stageGuest(bundleCommand, options.home, options.cwd)
+  try {
+    await executeTurn({ ...options, cwd: stage.cwd, conversationId: undefined })
+  } finally {
+    await stage.finish()
+  }
+}
+
+async function executeTurn(options: AgyOptions): Promise<void> {
   const {
     home,
     runner = 'native',
@@ -415,7 +446,8 @@ export async function runAgy(options: AgyOptions): Promise<void> {
   const instructions = skillInstructions(options.skills)
   const id = jobId()
   const { bin, args, ...spawnOptions } = command(home, runner, cwd, false, id)
-  if (runner === 'private') args.push('--no-server')
+  const prefix = args.length
+  if (isIsolated(runner)) args.push('--no-server')
   args.push(
     '--input-format',
     'stream-json',
@@ -430,6 +462,7 @@ export async function runAgy(options: AgyOptions): Promise<void> {
   if (conversationId) args.push('--conversation', conversationId)
   if (model) args.push('--model', model)
   if (effort) args.push('--effort', effort)
+  if (runner === 'standalone') args.splice(prefix, args.length - prefix, ...guestFlags(args.slice(prefix)))
 
   const child = spawn(bin, args, {
     ...spawnOptions,

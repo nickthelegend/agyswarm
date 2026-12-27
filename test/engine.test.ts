@@ -901,3 +901,60 @@ test('refresh rechecks old clean reviews in the selected project and preserves l
     await restarted.close()
   }
 })
+
+test('Standalone follow-ups use the same local edits and bounded history without resuming a removed guest checkout', async (t) => {
+  const calls: AgyOptions[] = []
+  const { engine, state, task, launch, action } = await setup(t, async (options) => {
+    calls.push(options)
+    options.onEvent({ type: 'conversation', id: 'temporary-guest' })
+    options.onEvent({ type: 'text', text: 'First revision ready' })
+    writeFileSync(join(options.cwd, 'app.txt'), 'working\n')
+  })
+  state.profiles[0].runner = 'standalone'
+  const id = await launch('omitted portion' + 'x'.repeat(1600) + 'write the file')
+  await engine.idle()
+  assert.equal(task(id).status, 'review')
+  await action('follow', { id, prompt: 'Revise the file' })
+  await engine.idle()
+  assert.equal(calls[1].conversationId, undefined)
+  assert.equal(calls[1].cwd, calls[0].cwd)
+  assert.match(calls[1].prompt, /write the file.*First revision ready/s)
+  assert.doesNotMatch(calls[1].prompt, /omitted portion/)
+  assert.ok(calls[1].prompt.endsWith('Revise the file'))
+})
+
+test('two Standalone turns can overlap without blocking native work, then the third starts', async (t) => {
+  const calls: AgyOptions[] = []
+  let release!: () => void
+  const gate = new Promise<void>((done) => {
+    release = done
+  })
+  const { engine, action, launch, state, task } = await setup(t, async (options) => {
+    calls.push(options)
+    await gate
+    options.onEvent({ type: 'text', text: 'Done' })
+  })
+  const ids: string[] = []
+  try {
+    for (const name of ['A', 'B', 'C']) {
+      const profile = (await action('profile', { name, runner: 'standalone', model: 'model-a' })) as Profile
+      Object.assign(
+        state.profiles.find((p) => p.id === profile.id)!,
+        { checkedAt: Date.now(), models: ['model-a'] },
+      )
+      ids.push(await launch(name, 'task', [{ agent: profile.id, model: 'model-a', effort: 'medium' }]))
+    }
+    const native = await launch('Native')
+    await waitUntil(() => calls.length >= 3)
+    assert.deepEqual(
+      ids.map((id) => task(id).status),
+      ['running', 'running', 'queued'],
+    )
+    assert.equal(task(native).status, 'running')
+  } finally {
+    release()
+  }
+  await engine.idle()
+  assert.equal(calls.length, 4)
+  assert.ok(ids.every((id) => task(id).status === 'done'))
+})

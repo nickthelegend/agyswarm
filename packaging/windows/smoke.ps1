@@ -1,14 +1,18 @@
 # Run in a clean x64 or ARM64 Windows CI user account. No browser or sign-in is started.
 param(
     [string] $Installer,
+    [ValidateSet('standalone', 'wsl', 'docker')]
+    [string] $Edition = 'standalone',
+    [switch] $CheckUpgrade,
     [ValidateSet('x64', 'arm64')]
     [string] $Arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $version = (Get-Content -Raw (Join-Path $root 'package.json') | ConvertFrom-Json).version
+$label = @{ standalone = 'Standalone'; wsl = 'WSL'; docker = 'Docker' }[$Edition]
 if (-not $Installer) {
-    $Installer = Join-Path $root "release/AgySwarm-$version-win-$Arch-Setup.exe"
+    $Installer = Join-Path $root "release/AgySwarm-$version-win-$Arch-$Edition-Setup.exe"
 }
 $Installer = (Resolve-Path -LiteralPath $Installer).Path
 $registry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AgySwarm'
@@ -33,15 +37,33 @@ try {
     $state = Join-Path $env:AGYSWARM_HOME 'state.json'
     Set-Content -LiteralPath $state -Value 'preserve' -NoNewline
     # NSIS requires /D to be last and unquoted, even with embedded spaces.
+    $sentinel = Join-Path $install 'dist/keep.txt'
+    if ($CheckUpgrade) {
+        if ($Edition -eq 'standalone') { throw 'Choose a different edition for the upgrade test.' }
+        $prior = Join-Path $root "release/AgySwarm-$version-win-$Arch-standalone-Setup.exe"
+        Invoke-Setup $prior "/S /D=$install"
+        if ((Get-ItemProperty $registry).Edition -cne 'standalone') { throw 'Baseline install failed.' }
+        Set-Content -LiteralPath $sentinel -Value 'keep' -NoNewline
+    }
     Invoke-Setup $Installer "/S /D=$install"
+    if ($CheckUpgrade -and (Get-Content -Raw $sentinel) -ne 'keep') {
+        throw 'Edition upgrade removed a user file.'
+    }
     foreach ($relative in 'AgySwarm.exe','Launch.cmd','runtime/node.exe','runtime/LICENSE','dist/src/cli.js','Uninstall.exe') {
         if (-not (Test-Path -LiteralPath (Join-Path $install $relative))) { throw "Missing $relative" }
     }
     if (-not (Test-Path $shortcut) -or (Test-Path $desktop)) { throw 'Incorrect shortcut selection.' }
     $entry = Get-ItemProperty $registry
-    if ($entry.DisplayVersion -ne $version -or $entry.InstallLocation -ne $install) {
+    $manifest = Get-Content -Raw (Join-Path $install 'package.json') | ConvertFrom-Json
+    if ($manifest.agyswarmEdition -cne $Edition -or $manifest.version -ne $version) {
+        throw 'Incorrect installed package version or edition.'
+    }
+    if ($entry.DisplayVersion -ne $version -or $entry.InstallLocation -ne $install -or
+        $entry.Edition -cne $Edition -or $entry.DisplayName -cne "AgySwarm $label") {
         throw 'Incorrect per-user installation metadata.'
     }
+    $launcherInfo = (Get-Item (Join-Path $install 'AgySwarm.exe')).VersionInfo
+    if ($launcherInfo.FileDescription -cne "AgySwarm $label launcher") { throw 'Incorrect launcher edition.' }
     $cpu = & (Join-Path $install 'runtime/node.exe') -p 'process.arch'
     if ($LASTEXITCODE -ne 0 -or $cpu -ne $Arch) { throw 'Unexpected Node architecture.' }
     $help = & (Join-Path $install 'Launch.cmd') --help
@@ -68,6 +90,12 @@ try {
             Start-Sleep -Milliseconds 250
         }
         if (-not $ready) { throw 'Installed EXE failed to serve the UI.' }
+        if ($CheckUpgrade) {
+            $blocked = Start-Process -FilePath $prior -ArgumentList "/S /D=$install" -Wait -PassThru
+            if ($blocked.ExitCode -eq 0 -or (Get-ItemProperty $registry).Edition -cne $Edition) {
+                throw 'Setup replaced an active installation.'
+            }
+        }
     } finally {
         if (Test-Path $lock) {
             $server = Get-Process -Id ([int](Get-Content -Raw $lock)) -ErrorAction SilentlyContinue
@@ -77,17 +105,17 @@ try {
             }
         }
     }
-    $sentinel = Join-Path $install 'dist/keep.txt'
     Set-Content -LiteralPath $sentinel -Value 'keep' -NoNewline
     Invoke-Setup $uninstall '/S'
     if ((Test-Path $registry) -or (Test-Path $shortcut) -or (Test-Path $uninstall) -or
+        (Test-Path (Join-Path $install 'AgySwarm.exe')) -or (Test-Path (Join-Path $install 'package.json')) -or
         (Test-Path (Join-Path $install 'runtime/node.exe')) -or (Test-Path (Join-Path $install 'dist/src/cli.js'))) {
         throw 'Uninstall left behind installed files, a shortcut or registry metadata.'
     }
     if ((Get-Content -Raw $sentinel) -ne 'keep' -or (Get-Content -Raw $state) -ne 'preserve') {
         throw 'Uninstall changed user data.'
     }
-    Write-Output 'Windows setup, bundled CLI, EXE launch and uninstall passed.'
+    Write-Output "Windows $Arch $label setup, bundled CLI, EXE launch and uninstall passed."
 } finally {
     $env:AGYSWARM_HOME = $oldHome
     if ((Test-Path $uninstall) -and (Test-Path $registry)) { Invoke-Setup $uninstall '/S' }

@@ -1,4 +1,4 @@
-import type { Profile, State, Task } from '../src/model.js'
+import type { Edition, Profile, State, Task } from '../src/model.js'
 import { usageOf } from '../src/model.js'
 
 export type Lane = 'queued' | 'running' | 'needs' | 'done'
@@ -31,8 +31,24 @@ export const isReady = (profile: Profile) =>
 export const runnerLabel: Record<Profile['runner'], string> = {
   native: 'This computer',
   private: 'Separate Google account',
+  standalone: 'Standalone',
   docker: 'Docker',
 }
+
+/** Only Windows installers have an edition. */
+export const editionLabel: Record<Edition, string> = {
+  standalone: 'Standalone edition',
+  wsl: 'WSL edition',
+  docker: 'Docker edition',
+}
+
+/** Windows has two kinds of separate account, so there each goes by where it runs. */
+export const runnerName = (runner: Profile['runner'], edition?: Edition) =>
+  runner === 'private' && edition && editionLabel[edition] ? 'WSL' : runnerLabel[runner]
+
+/** Has its own Google account inside Linux, without Docker. */
+export const isSeparate = (profile: Profile) =>
+  profile.runner === 'private' || profile.runner === 'standalone'
 
 export function statusLabel(task: Task): string {
   if (task.status === 'failed') return 'Failed'

@@ -1,4 +1,5 @@
 import cp from 'node:child_process'
+import { openBundle, bundleCommand } from './bundle-vm.js'
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import { posix, win32 } from 'node:path'
@@ -260,6 +261,22 @@ async function prepare(home: string, install: boolean) {
     throw new Error('The AgySwarm profiles folder is unavailable inside Lima. Check its permissions.')
   if (platformKey !== 'linux-x64' && platformKey !== 'linux-arm64')
     throw new Error('Private workers require x64 or ARM64 Linux.')
+  return verifiedCli(platformKey, install, privateHost)
+}
+
+export async function prepareStandalone(home: string, install: boolean) {
+  await openBundle(home, install)
+  const platformKey = await run(
+    bundleCommand(check, ['-']),
+    'Could not check the local Ubuntu runtime.',
+    90000,
+  )
+  if (platformKey !== 'linux-x64')
+    throw new Error('Ubuntu worker setup is incomplete. Retry Standalone setup.')
+  return verifiedCli(platformKey, install, bundleCommand)
+}
+
+async function verifiedCli(platformKey: string, install: boolean, host: typeof privateHost) {
   const { version, source, binaries } = await import('./runtime.js')
   const [file, digest] = binaries[platformKey]
   const key = version + '/' + platformKey
@@ -267,12 +284,12 @@ async function prepare(home: string, install: boolean) {
   if (!executable) throw new Error('This CLI release has no verified Linux worker binary.')
   const target = await run(
     install
-      ? privateHost(verify + installCli, [key, executable, source + file, digest])
-      : privateHost(verify + 'exit 1', [key, executable]),
+      ? host(verify + installCli, [key, executable, source + file, digest])
+      : host(verify + 'exit 1', [key, executable]),
     install
       ? 'Could not download or verify the Google CLI. Check internet access and Linux storage.'
       : setupHelp,
-    install ? 240_000 : 30_000,
+    install ? 360_000 : 90_000,
   )
   if (
     !target.startsWith('/') ||

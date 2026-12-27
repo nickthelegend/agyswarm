@@ -20,7 +20,10 @@ export function load(root: string): State {
     state.demo ||
     !Array.isArray(state.profiles) ||
     state.profiles.some(
-      (p) => !p || !['native', 'private', 'docker'].includes(p.runner) || !/^[a-f0-9]{16}$/.test(p.id),
+      (p) =>
+        !p ||
+        !['native', 'private', 'standalone', 'docker'].includes(p.runner) ||
+        !/^[a-f0-9]{16}$/.test(p.id),
     ) ||
     state.profiles.filter((p) => p.runner === 'native').length > 1 ||
     new Set(state.profiles.map((p) => p.id)).size !== state.profiles.length ||

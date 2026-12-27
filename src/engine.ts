@@ -2,7 +2,9 @@ import { healthCheck, installCli, managedPath } from './runtime.js'
 import { fileContext, searchFiles } from './context.js'
 import { LoginLinks } from './links.js'
 import { browserLogin, privateLogin } from './signin.js'
-import { privateRuntime, hasPrivate, startPrivate, stopPrivate } from './private.js'
+import { bundleProgress, cancelBundleBoot, closeBundle } from './bundle-vm.js'
+import { isIsolated } from './model.js'
+import { runtimeFor, hasPrivate, startPrivate, stopPrivate } from './private.js'
 import { listExtensions, changeMcp, type McpRequest, type Extensions } from './extensions.js'
 import { randomUUID } from 'node:crypto'
 import { basename, isAbsolute, join } from 'node:path'
@@ -18,7 +20,7 @@ import {
   type Worker,
   type Profile,
 } from './model.js'
-import { listModels, readQuota, runAgy, type AgyOptions } from './agy.js'
+import { listModels, privateSignedIn, signOutPrivate, readQuota, runAgy, type AgyOptions } from './agy.js'
 import { dockerStatus, requireLinuxEngine, startDockerDesktop } from './docker-health.js'
 import { stopDocker } from './docker.js'
 import {
@@ -36,7 +38,14 @@ import { loginTerminal, pickFolder } from './platform.js'
 
 const uid = () => randomUUID().replaceAll('-', '').slice(0, 16)
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
-type BrowserStatus = { mode: 'browser'; waiting: boolean; error?: string; checked?: boolean; url?: string }
+type BrowserStatus = {
+  restoring?: boolean
+  mode: 'browser'
+  waiting: boolean
+  error?: string
+  checked?: boolean
+  url?: string
+}
 function clearSession(p: Profile, error?: string) {
   p.checkedAt = undefined
   p.models = []
@@ -101,7 +110,7 @@ export class Engine {
       }
     } else {
       // Private keyrings end with this process. Disk state cannot attest to an active sign-in.
-      for (const p of state.profiles) if (p.runner === 'private') clearSession(p)
+      for (const p of state.profiles) if (isIsolated(p.runner)) clearSession(p)
       // Never replay a billed turn after a daemon restart.
       for (const t of state.tasks)
         if (t.status === 'running') {
@@ -199,17 +208,38 @@ export class Engine {
       p.error = message(e)
       p.models = []
     }
-    if (p.runner === 'private' && !hasPrivate(this.home(p)))
+    if (isIsolated(p.runner) && !hasPrivate(this.home(p)))
       clearSession(p, 'Private session ended. Sign in again.')
     else p.checkedAt = Date.now()
   }
 
-  private startBrowserLogin(p: Profile) {
+  // Only the installed app calls this after startup. Never trust a saved
+  // readiness timestamp, start a new OAuth request, or unpause the queue.
+  async restoreSignIns() {
+    if (this.state.demo) return
+    const saved = this.state.profiles.filter((p) => isIsolated(p.runner) && p.remembered === true)
+    const next = async () => {
+      while (!this.closing && saved.length) {
+        const p = saved.shift()!
+        if (this.busy.has(p.id) || hasPrivate(this.home(p)) || !p.remembered) continue
+        try {
+          this.startBrowserLogin(p, 'restore')
+          await this.browserJobs.get(p.id)?.done
+        } catch {
+          clearSession(p, 'Could not restore this worker. Open its account and retry.')
+        }
+      }
+    }
+    await Promise.all([next(), next()])
+  }
+
+  private startBrowserLogin(p: Profile, mode: 'start' | 'remember' | 'restore' = 'start') {
     const release = lock(this.home(p), 'agent')
     this.busy.add(p.id)
     const controller = new AbortController()
     const status: BrowserStatus = {
       mode: 'browser',
+      ...(mode === 'restore' && { restoring: true }),
       waiting: true,
     }
     const timer = setTimeout(() => controller.abort('timeout'), 600000)
@@ -220,21 +250,41 @@ export class Engine {
     const done = (async () => {
       try {
         this.persist()
-        if (p.runner === 'private') {
-          await startPrivate(home, controller.signal, () => {
-            clearSession(p, 'Private session ended. Sign in again.')
-            if (!this.closing) this.persist()
-          })
-          await privateLogin(home, controller.signal, (url) => {
-            status.url = url
-          })
+        if (isIsolated(p.runner)) {
+          await startPrivate(
+            home,
+            controller.signal,
+            () => {
+              clearSession(p, 'Private session ended. Sign in again.')
+              if (!this.closing) this.persist()
+            },
+            runtimeFor(p.runner),
+            mode,
+          )
+          const signedIn = mode !== 'start' && (await privateSignedIn(home, p.runner))
+          controller.signal.throwIfAborted()
+          if (!signedIn) {
+            if (mode === 'restore')
+              throw new Error('Your saved sign-in needs attention. Sign in to this worker again.')
+            await privateLogin(
+              home,
+              controller.signal,
+              (url) => {
+                status.url = url
+              },
+              p.runner === 'standalone',
+            )
+          }
           delete status.url
         } else await browserLogin(home, controller.signal)
         controller.signal.throwIfAborted()
         // Finish even if the user closes the inspector or reloads the tab.
         await this.refreshProfile(p)
         controller.signal.throwIfAborted()
-        if (p.runner === 'private' && p.error) throw new Error(p.error)
+        if (isIsolated(p.runner)) {
+          if (p.error) throw new Error(p.error)
+          p.remembered = mode !== 'start' || undefined
+        }
         status.checked = true
         status.error = p.error
       } catch (error) {
@@ -245,7 +295,7 @@ export class Engine {
             : undefined
           : message(error)
         delete status.url
-        if (p.runner === 'private') await stopPrivate(home)
+        if (isIsolated(p.runner)) await stopPrivate(home)
         clearSession(p, status.error)
       } finally {
         clearTimeout(timer)
@@ -305,9 +355,17 @@ export class Engine {
       return {}
     }
     if (name === 'doctor') return healthCheck(s.demo)
+    if (name === 'private-progress') {
+      const p = this.profile(data.id)
+      if (p.runner !== 'standalone' || s.demo) return {}
+      return {
+        stage:
+          bundleProgress() ?? (this.busy.has('private-setup') ? 'Setting up the Antigravity CLI' : undefined),
+      }
+    }
     if (name === 'private-status' || name === 'private-setup') {
       const p = this.profile(data.id)
-      if (p.runner !== 'private') throw new Error('Choose a private worker.')
+      if (!isIsolated(p.runner)) throw new Error('Choose a private worker.')
       const install = name === 'private-setup'
       const platform = process.platform
       if (install && (s.demo || data.confirmed !== true))
@@ -317,7 +375,7 @@ export class Engine {
         return { platform, ready: false, error: 'Private setup in progress. Check again shortly.' }
       if (install) this.busy.add('private-setup')
       try {
-        await privateRuntime.prepare(this.root, install)
+        await runtimeFor(p.runner).prepare(this.root, install)
         return { platform, ready: true }
       } catch (e) {
         return { platform, ready: false, error: message(e) }
@@ -390,7 +448,7 @@ export class Engine {
     if (name === 'profile') {
       const p = data.id ? this.profile(data.id) : undefined
       const runner = p?.runner ?? data.runner
-      if (runner !== 'native' && runner !== 'docker' && runner !== 'private')
+      if (runner !== 'native' && runner !== 'docker' && !isIsolated(runner))
         throw new Error('Choose a worker type.')
       if (!p && runner === 'native' && s.profiles.some((a) => a.runner === 'native'))
         throw new Error(
@@ -502,12 +560,16 @@ export class Engine {
       if (name === 'login') {
         this.browserJobs.delete(p.id)
         this.links.clear(p.id)
-        if (p.runner === 'private') {
+        if (isIsolated(p.runner)) {
           if (data.manual === true || data.terminal === true)
             throw new Error('Private workers use browser sign-in.')
           if (hasPrivate(this.home(p)))
             throw new Error('Disconnect this private worker before signing in again.')
-          return this.startBrowserLogin(p)
+          if (data.remember !== undefined && typeof data.remember !== 'boolean')
+            throw new Error('Choose whether to keep this sign-in.')
+          if (p.remembered && data.remember === false)
+            throw new Error('Reconnect and sign out of the saved worker first.')
+          return this.startBrowserLogin(p, data.remember === true || p.remembered ? 'remember' : 'start')
         }
         if (p.runner === 'native' && data.manual !== true && data.terminal !== true)
           return this.startBrowserLogin(p)
@@ -533,8 +595,14 @@ export class Engine {
       try {
         if (p.runner === 'docker') await requireLinuxEngine(this.host.dockerStatus)
         if (name === 'stop') {
-          if (p.runner === 'private') await stopPrivate(this.home(p))
-          else if (p.runner === 'docker') await stopDocker(this.home(p))
+          if (isIsolated(p.runner)) {
+            if (p.remembered) {
+              if (!hasPrivate(this.home(p))) throw new Error('Reconnect this worker before signing out.')
+              await signOutPrivate(this.home(p), p.runner)
+              p.remembered = undefined
+            }
+            await stopPrivate(this.home(p))
+          } else if (p.runner === 'docker') await stopDocker(this.home(p))
           else throw new Error('Only private and Docker workers can be stopped.')
           this.browserJobs.delete(p.id)
           clearSession(p)
@@ -817,9 +885,19 @@ export class Engine {
           this.finishExample(example)
       }
     }
+    // The managed guest shares two virtual CPUs and 2 GiB across accounts.
+    // Leave extra turns queued without holding up other worker types.
+    let available =
+      2 -
+      this.state.tasks.filter((t) => t.status === 'running' && this.profile(t.agent).runner === 'standalone')
+        .length
     for (const t of this.state.tasks) {
       if (t.status !== 'queued' || !this.canDispatch(t.agent) || this.working(t.agent)) continue
       if (!t.dependsOn.every((id) => this.state.tasks.some((d) => d.id === id && satisfied(d)))) continue
+      if (this.profile(t.agent).runner === 'standalone') {
+        if (available <= 0) continue
+        available--
+      }
       t.status = 'running'
       last(t).startedAt = Date.now()
       t.activity = 'Preparing checkout'
@@ -872,6 +950,20 @@ export class Engine {
         ' Prior conversation (context only):\n' +
         JSON.stringify(context) +
         '\nUser message:\n' +
+        prompt
+      )
+    }
+    // A Standalone turn uses a new guest path. The CLI scopes conversations
+    // to a checkout, so carry only this task's recent turns into that path.
+    if (this.profile(t.agent).runner === 'standalone' && t.turns.length > 1) {
+      const history = t.turns.slice(-9, -1).map(({ prompt, text }) => ({
+        user: prompt.slice(-1600),
+        worker: text.slice(-1600),
+      }))
+      return (
+        'Prior turns of this task (context only):\n' +
+        JSON.stringify(history) +
+        '\nCurrent request:\n' +
         prompt
       )
     }
@@ -962,7 +1054,7 @@ export class Engine {
         signal,
         model: turn.model,
         effort: t.effort,
-        conversationId: t.conversationId,
+        conversationId: p.runner === 'standalone' ? undefined : t.conversationId,
         finalOnly: !!t.workers,
         onEvent: (event) => {
           if (event.type === 'text') {
@@ -1013,6 +1105,7 @@ export class Engine {
   }
   async close() {
     this.closing = true
+    cancelBundleBoot()
     this.links.close()
     const jobs = [...this.browserJobs.values()]
     for (const job of jobs) job.controller.abort('shutdown')
@@ -1022,12 +1115,13 @@ export class Engine {
     if (!this.state.demo)
       await Promise.all(
         this.state.profiles
-          .filter((p) => p.runner === 'private')
+          .filter((p) => isIsolated(p.runner))
           .map(async (p) => {
             await stopPrivate(this.home(p))
             clearSession(p)
           }),
       )
+    await closeBundle()
     clearTimeout(this.timer)
     this.persist()
   }

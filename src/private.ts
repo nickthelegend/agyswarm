@@ -5,7 +5,10 @@ import { createHash, randomBytes } from 'node:crypto'
 import { createInterface } from 'node:readline'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
-import { privateHost, preparePrivate } from './private-host.js'
+import { realpathSync } from 'node:fs'
+import { bundleCommand, guestFlags } from './bundle-vm.js'
+import { privateHost, preparePrivate, prepareStandalone } from './private-host.js'
+import { localLock } from './local-lock.js'
 import { privateScript } from './private-script.js'
 
 const exec = promisify(execFile)
@@ -14,15 +17,23 @@ const sessions = new Map<string, Session>()
 const ended = 'This private session has ended. Sign in to this worker again.'
 export const hasPrivate = (home: string) => sessions.get(home)?.ready === true
 
-type Host = { prepare: typeof preparePrivate; command: typeof privateHost }
-export const privateRuntime: Host = { prepare: preparePrivate, command: privateHost }
+type Host = { prepare: typeof preparePrivate; command: typeof privateHost; unlock: typeof localLock }
+export const privateRuntime: Host = { prepare: preparePrivate, command: privateHost, unlock: localLock }
 
+export const standaloneRuntime: Host = {
+  prepare: prepareStandalone,
+  command: bundleCommand,
+  unlock: localLock,
+}
+export const runtimeFor = (runner: 'private' | 'standalone') =>
+  runner === 'standalone' ? standaloneRuntime : privateRuntime
 function sessionSpec(home: string, binary: string, command: Host['command']) {
-  const worker = createHash('sha256').update(home).digest('hex').slice(0, 32)
+  const worker = createHash('sha256').update(realpathSync.native(home)).digest('hex').slice(0, 32)
   const nonce = jobId()
-  return (action: 'start' | 'cli' | 'cancel' | 'skills', cwd?: string, id = '-') => {
+  return (action: 'start' | 'restore' | 'remember' | 'cli' | 'cancel' | 'skills', cwd?: string, id = '-') => {
     if (
       cwd !== undefined &&
+      command !== bundleCommand &&
       (!/^[a-f0-9]{16}$/.test(basename(cwd)) || cwd !== join(home, 'worktrees', basename(cwd)))
     )
       throw new Error('Expected a private worker checkout.')
@@ -32,6 +43,7 @@ function sessionSpec(home: string, binary: string, command: Host['command']) {
 interface Session {
   ready: boolean
   spec: ReturnType<typeof sessionSpec>
+  standalone: boolean
   stop(): Promise<void>
 }
 
@@ -40,6 +52,7 @@ export async function startPrivate(
   signal: AbortSignal,
   lost: () => void,
   host = privateRuntime,
+  mode: 'start' | 'remember' | 'restore' = 'start',
 ) {
   if (!isAbsolute(home)) throw new Error('Expected an absolute profile folder.')
   signal.throwIfAborted()
@@ -48,9 +61,24 @@ export async function startPrivate(
   signal.throwIfAborted()
   if (sessions.has(home)) throw new Error('This worker is already starting.')
   const spec = sessionSpec(home, binary, host.command)
-  const { bin, args, env } = spec('start')
-  const child = spawn(bin, args, { cwd: home, env, windowsHide: true })
-  child.stdin.on('error', () => {})
+  const { bin, args, env } = spec(mode)
+  const key = mode === 'start' ? undefined : await host.unlock(home, mode === 'remember')
+  const child = (() => {
+    try {
+      signal.throwIfAborted()
+      if (sessions.has(home)) throw new Error('This worker is already starting.')
+      const worker = spawn(bin, args, { cwd: home, env, windowsHide: true })
+      worker.stdin.on('error', () => {})
+      if (key) {
+        worker.stdin.write(key, () => key.fill(0))
+        worker.stdin.write('\n')
+      }
+      return worker
+    } catch (error) {
+      key?.fill(0)
+      throw error
+    }
+  })()
   child.stderr.resume()
   let closed!: () => void
   const done = new Promise<void>((resolve) => {
@@ -58,6 +86,7 @@ export async function startPrivate(
   })
   const session: Session = {
     ready: false,
+    standalone: host === standaloneRuntime,
     spec,
     stop: async () => {
       session.ready = false
@@ -75,7 +104,7 @@ export async function startPrivate(
     const abort = () => {
       void session.stop()
     }
-    const timer = setTimeout(abort, 30000)
+    const timer = setTimeout(abort, session.standalone ? 90000 : 30000)
     function reset() {
       clearTimeout(timer)
       signal.removeEventListener('abort', abort)
@@ -119,7 +148,12 @@ export async function cancelPrivate(home: string, id: string) {
   const session = sessions.get(home)
   if (!session?.ready) return
   const { bin, args, env } = session.spec('cancel', undefined, id)
-  const pending = exec(bin, args, { cwd: home, env, windowsHide: true, timeout: 6500 })
+  const pending = exec(bin, args, {
+    cwd: home,
+    env,
+    windowsHide: true,
+    timeout: session.standalone ? 30000 : 6500,
+  })
   pending.child.stdin?.end()
   try {
     await pending
@@ -161,7 +195,7 @@ export async function privateSkills(home: string) {
   const session = sessions.get(home)
   if (!session?.ready) throw new Error(ended)
   const { bin, args, env } = session.spec('skills')
-  const task = exec(bin, [...args, skillScan], {
+  const task = exec(bin, [...args, ...(session.standalone ? guestFlags([skillScan]) : [skillScan])], {
     cwd: home,
     env,
     windowsHide: true,

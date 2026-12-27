@@ -4,6 +4,8 @@ import cp from 'node:child_process'
 import { isAbsolute } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { command, type Runner } from './agy.js'
+import { isIsolated } from './model.js'
+import { guestFlags } from './bundle-vm.js'
 import { privateSkills } from './private.js'
 
 export type McpRequest = {
@@ -128,7 +130,7 @@ async function run(home: string, runner: Runner, flags: string[], scan = false) 
   return new Promise<string>((resolve, reject) => {
     const child = cp.execFile(
       bin,
-      [...args, ...flags],
+      [...args, ...(runner === 'standalone' ? guestFlags(flags) : flags)],
       {
         ...options,
         timeout: 15_000,
@@ -163,7 +165,7 @@ function serversFrom(report: string): Extensions['servers'] {
 export async function listExtensions(home: string, runner: Runner, projectRoot: string): Promise<Extensions> {
   const [project, personal, mcp] = await Promise.allSettled([
     projectRoot && isAbsolute(projectRoot) ? scanSkills(projectRoot, true) : Promise.resolve([]),
-    runner === 'private'
+    isIsolated(runner)
       ? privateSkills(home)
       : runner === 'docker'
         ? run(home, runner, [], true).then((out) => {

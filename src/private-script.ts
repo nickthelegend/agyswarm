@@ -1,6 +1,6 @@
 // Linux guest entry point, passed literally to /bin/bash -c. Arguments, including
-// paths and prompts, are never interpolated into shell source. Only conversation
-// data survives a session. This separates logins, not OS access by the same UID.
+// paths and prompts, are never interpolated into shell source. Remembered sessions use a
+// dedicated encrypted collection unlocked via a pipe from the host. This separates logins, not OS access by the same UID.
 export const privateScript = String.raw`
 set +x
 privateWorker() {
@@ -60,7 +60,7 @@ privateWorker() {
     rm -rf -- "$run"
   }
 
-  if [[ $action = start ]]; then
+  if [[ $action = start || $action = remember || $action = restore ]]; then
     for tool in dbus-daemon dbus-send gnome-keyring-daemon flock setsid; do
       command -v "$tool" >/dev/null || fail "Install $tool in the Linux environment."
     done
@@ -71,9 +71,19 @@ privateWorker() {
     mkdir -m 700 -- "$run" || fail 'Choose a fresh private session.'
     trap cleanup EXIT
     trap 'exit 0' INT TERM HUP
-    # The bus and keyring run with an entirely disposable HOME, including the
-    # daemon's data and configuration. The CLI itself gets the stable profile.
-    directories "$run/daemon"
+    # A different daemon home per profile keeps persistent Secret Service
+    # data separate from the CLI home. Never use the desktop collection.
+    local locker="$HOME/.local/share/agyswarm/lockers/$hash"
+    if [[ $action = start ]]; then
+      directories "$run/daemon"
+    else
+      if [[ $action = restore ]]; then
+        [[ -f "$locker/.local/share/keyrings/login.keyring" ]] || fail 'Saved keyring unavailable.'
+      fi
+      mkdir -p -- "$locker"
+      privateDir "$locker" || fail 'Invalid private keyring home.'
+      directories "$locker"
+    fi
     mkdir -m 700 -- "$GNOME_KEYRING_CONTROL" "$run/open"
     cat > "$run/open/xdg-open" <<'OPENER'
 #!/bin/sh
@@ -91,10 +101,17 @@ OPENER
       sleep 0.05
     done
     [[ -S "$run/bus" ]] || fail 'Could not start a private D-Bus session.'
-    # Password bytes travel through a pipe once, never via argv, env or a file.
+    # The app sends only its own local unlock material. No sign-in data
+    # crosses this pipe. Keep the same stdin open for lifetime supervision.
+    if [[ $action = start ]]; then
+      pass=$(od -An -v -N32 -tx1 /dev/urandom | tr -d ' \n')
+    else
+      IFS= read -r -t 15 pass && [[ $pass =~ ^[a-f0-9]{64}$ ]] || fail 'Could not unlock the saved keyring.'
+    fi
     gnome-keyring-daemon --foreground --unlock --components=secrets \
       --control-directory="$GNOME_KEYRING_CONTROL" 9<&- >/dev/null 2>&1 \
-      < <(od -An -v -N32 -tx1 /dev/urandom | tr -d ' \n') &
+      < <(printf '%s' "$pass") &
+    unset pass
     for ((i=0;i<100;i++)); do
       if unlocked; then
         : > "$ready"

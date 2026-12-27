@@ -1,11 +1,21 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Box, FolderOpen, Globe, LogIn, Monitor, RefreshCw, SquareTerminal, UserRound } from 'lucide-react'
-import type { Profile, Project } from '../src/model.js'
+import {
+  Box,
+  FolderOpen,
+  Globe,
+  LogIn,
+  Monitor,
+  RefreshCw,
+  Server,
+  SquareTerminal,
+  UserRound,
+} from 'lucide-react'
+import type { Edition, Profile, Project } from '../src/model.js'
 import { call, useAction } from './api.js'
 import { BrowserLink, LINK_LIMIT, LINK_POLL, isGoogleLink } from './browser-link.js'
 import { DockerReady } from './docker-ready.js'
-import { isReady } from './lib.js'
+import { isReady, isSeparate } from './lib.js'
 import { PrivateConnect } from './private-connect.js'
 import { CopyLine, ModelField, Problem, Spinner } from './ui.js'
 
@@ -61,21 +71,44 @@ export function ProjectForm({ onDone }: { onDone: (project: Project) => void }) 
   )
 }
 
+type Separate = Exclude<Profile['runner'], 'native'>
+
+/** The separate worker each Windows installer is built around. */
+const leads: Record<Edition, Separate> = { standalone: 'standalone', wsl: 'private', docker: 'docker' }
+
+const windowsChoices = [
+  {
+    runner: 'standalone',
+    icon: Server,
+    name: 'Standalone',
+    about: 'Separate account. No VM app to install.',
+  },
+  { runner: 'private', icon: SquareTerminal, name: 'WSL', about: 'Separate account. Needs WSL with Ubuntu.' },
+  { runner: 'docker', icon: Box, name: 'Docker', about: 'Separate account. Needs Docker Desktop.' },
+] as const
+
 export function AccountForm(props: {
   profiles: Profile[]
   profile?: Profile
   demo: boolean
+  edition?: Edition
   /** Opened from "Use this computer", so that choice is already made. */
   local?: boolean
+  /** Opened from "Add an account without Docker". */
+  withoutDocker?: boolean
   onDone: (profile: Profile) => void
 }) {
-  const { profiles, profile, demo, local, onDone } = props
+  const { profiles, profile, demo, edition, local, withoutDocker, onDone } = props
   const hasNative = profiles.some((item) => item.runner === 'native')
+  // Undefined outside the Windows installers, where nothing about this form changes.
+  const usual = edition && leads[edition]
+  const lead = usual && withoutDocker ? 'standalone' : usual
+  const nativeFirst = !profiles.length && (!usual || usual === 'standalone')
   const [name, setName] = useState(profile?.name ?? '')
   const [plan, setPlan] = useState(profile?.plan ?? '')
   const [model, setModel] = useState(profile?.model ?? '')
   const [runner, setRunner] = useState<Profile['runner']>(
-    profile?.runner ?? (!hasNative && (local || !profiles.length) ? 'native' : 'private'),
+    profile?.runner ?? (!hasNative && (local || nativeFirst) ? 'native' : (lead ?? 'private')),
   )
   const [advanced, setAdvanced] = useState(false)
   const { busy, error, run } = useAction()
@@ -94,6 +127,24 @@ export function AccountForm(props: {
     if (!profile && !demo && runner === 'native')
       await call('refresh', { id: saved.id }).catch(() => undefined)
   }
+
+  const windowsChoice = (choice: (typeof windowsChoices)[number], focus = false) => (
+    <label key={choice.runner}>
+      <input
+        type="radio"
+        name={id + 'runner'}
+        value={choice.runner}
+        checked={runner === choice.runner}
+        autoFocus={focus}
+        onChange={() => setRunner(choice.runner)}
+      />
+      <choice.icon size={18} aria-hidden="true" />
+      <span>
+        <b>{choice.name}</b>
+        <small>{choice.about}</small>
+      </span>
+    </label>
+  )
 
   return (
     <form
@@ -120,20 +171,32 @@ export function AccountForm(props: {
               <small>{hasNative ? 'Already added' : 'Uses your current sign-in'}</small>
             </span>
           </label>
-          <label>
-            <input
-              type="radio"
-              name={id + 'runner'}
-              checked={runner === 'private'}
-              onChange={() => setRunner('private')}
-            />
-            <UserRound size={18} aria-hidden="true" />
-            <span>
-              <b>Separate Google account</b>
-              <small>Its own sign-in, no Docker</small>
-            </span>
-          </label>
-          {advanced ? (
+          {lead ? (
+            windowsChoices.filter((choice) => choice.runner === lead).map((choice) => windowsChoice(choice))
+          ) : (
+            <label>
+              <input
+                type="radio"
+                name={id + 'runner'}
+                checked={runner === 'private'}
+                onChange={() => setRunner('private')}
+              />
+              <UserRound size={18} aria-hidden="true" />
+              <span>
+                <b>Separate Google account</b>
+                <small>Its own sign-in, no Docker</small>
+              </span>
+            </label>
+          )}
+          {lead && advanced ? (
+            windowsChoices
+              .filter((choice) => choice.runner !== lead)
+              .map((choice, index) => windowsChoice(choice, index === 0))
+          ) : lead ? (
+            <button type="button" className="text-button choice-more" onClick={() => setAdvanced(true)}>
+              Show other options
+            </button>
+          ) : advanced ? (
             <label className="choice-wide">
               <input
                 type="radio"
@@ -153,10 +216,18 @@ export function AccountForm(props: {
               Show Docker option
             </button>
           )}
-          {runner === 'private' && (
+          {runner === 'private' && !lead && (
             <p className="quiet choice-wide">
               Accounts stay apart, but this isn’t a security sandbox. You’ll sign in again after AgySwarm
               quits.
+            </p>
+          )}
+          {lead && (runner === 'private' || runner === 'standalone') && (
+            <p className="quiet choice-wide">
+              {runner === 'standalone' &&
+                'Runs in a Linux VM that AgySwarm manages. You’ll review the download before it starts. '}
+              Use one Google account you trust. You can stay signed in after AgySwarm quits. This isn’t a
+              security sandbox.
             </p>
           )}
         </fieldset>
@@ -218,7 +289,7 @@ type ConnectProps = { profile: Profile; demo: boolean; onLocal?: () => void }
 
 /** The official CLI owns sign-in. A worker's runner never changes, so neither does its flow. */
 export function Connect(props: ConnectProps) {
-  return props.profile.runner === 'private' ? <PrivateConnect {...props} /> : <CliConnect {...props} />
+  return isSeparate(props.profile) ? <PrivateConnect {...props} /> : <CliConnect {...props} />
 }
 
 /** Native and Docker sign-in. This starts it, waits, then checks the result. */

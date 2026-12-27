@@ -2,8 +2,21 @@
 
 AgySwarm is an independent derivative of [Loom](https://github.com/nickthelegend/loom/tree/a7025398253267d38e1eb41c06a2d5a377b640fa), copyright 2026 Nivesh Gajengi, used under the MIT license in [LICENSE](LICENSE). The Antigravity adapter, worktree and merge helpers, Orchestra plan validation and board, thread, and diff interface draw on that version. This project omits the original multi-provider runtime.
 
-The distribution includes React, React DOM, Scheduler, Lucide and Geist. Their licenses follow. Portable releases also include the official Node.js binary with its own license. Git, Docker and Google Antigravity CLI are external dependencies. The CLI is installed separately on the host or during the worker image build.
+The interface includes React, React DOM, Scheduler, Lucide and Geist. Their licenses follow. Desktop installers and portable packages also include the official Node.js binary and its license in `runtime/LICENSE`. The Windows launcher and installer are built with [NSIS](https://nsis.sourceforge.io/License).
 
+## External software and optional downloads
+
+AgySwarm uses your installation of Git. The [Google Antigravity CLI](https://antigravity.google/docs/install/?tab=cli) runs separately. It can come from your system, an app-local download from Google, private worker setup or the Docker image build. Google accounts, subscriptions and services are subject to Google's terms.
+
+Windows Standalone worker setup downloads the following files directly from upstream after confirmation. They are separate downloads from the desktop packages. The pinned URLs, sizes and checksums are in [bundle-download.ts](https://github.com/nickthelegend/agyswarm/blob/v0.4.0/src/bundle-download.ts).
+
+| Component | Use and notices |
+| --- | --- |
+| [7-Zip 26.06](https://github.com/ip7z/7zip/releases/tag/26.06) | Temporary extraction tools by Igor Pavlov. [License details](https://www.7-zip.org/license.txt) include the LGPL, BSD terms and the unRAR restriction for applicable components. |
+| [QEMU for Windows, 2026-12-18](https://qemu.weilnetz.de/w64/2026/) | Runs the Ubuntu virtual machine and creates its disk. [QEMU licensing](https://www.qemu.org/docs/master/about/license.html) covers the GPLv2 project and component-specific terms. Firmware and supporting libraries carry their own notices. |
+| [Ubuntu 24.04 Minimal, 2026-12-11](https://cloud-images.ubuntu.com/minimal/releases/noble/release-20261211/) | Base image for the Standalone guest. The image and subsequent Ubuntu package downloads include software under multiple licenses. Individual package notices are available under `/usr/share/doc/<package>/copyright` in the guest. |
+
+Windows OpenSSH Client, WSL, Lima, Docker and Linux packages such as D-Bus and GNOME Keyring are external components used according to the worker type. Each retains its own license.
 
 ## react
 

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, CircleAlert, CircleDashed, Download, MonitorCheck, Power, RefreshCw } from 'lucide-react'
-import type { Profile } from '../src/model.js'
+import type { Edition, Profile } from '../src/model.js'
 import { call, notify, useAction } from './api.js'
+import { editionLabel, isSeparate } from './lib.js'
 import { CopyLine, Dialog, Problem, Spinner } from './ui.js'
 import './health.css'
 
@@ -43,15 +44,19 @@ const fallback: Record<Tool['id'], string> = {
 }
 
 /** What the tool is for, and whether this setup can do without it. */
-function need(tool: Tool, profiles: Profile[]): { required: boolean; why: string } {
+function need(tool: Tool, profiles: Profile[], edition?: Edition): { required: boolean; why: string } {
   if (tool.id === 'git') return { required: true, why: 'Every project needs Git on this computer.' }
   if (tool.id === 'docker') {
+    if (edition === 'docker' && !profiles.length)
+      return { required: true, why: 'Your first worker uses Docker unless you choose otherwise.' }
     const required = profiles.some((profile) => profile.runner === 'docker')
     return {
       required,
       why: required ? 'Your Docker workers need it.' : 'Only needed if you add a Docker worker.',
     }
   }
+  if ((edition === 'wsl' || edition === 'docker') && !profiles.length)
+    return { required: false, why: 'Only needed for a worker on this computer.' }
   // The first worker uses this computer unless someone chooses otherwise.
   const required = !profiles.length || profiles.some((profile) => profile.runner === 'native')
   return {
@@ -64,11 +69,13 @@ export function SystemCheck({
   profiles,
   demo,
   desktop = false,
+  edition,
   className,
 }: {
   profiles: Profile[]
   demo: boolean
   desktop?: boolean
+  edition?: Edition
   className: string
 }) {
   const [open, setOpen] = useState(false)
@@ -87,8 +94,8 @@ export function SystemCheck({
         // Outside the drawer, which hides and restyles what it contains.
         createPortal(
           <Dialog title="System check" onClose={() => setOpen(false)}>
-            <Health profiles={profiles} demo={demo} desktop={desktop} />
-            {desktop && <Quit />}
+            <Health profiles={profiles} demo={demo} desktop={desktop} edition={edition} />
+            {desktop && <Quit profiles={profiles} />}
           </Dialog>,
           document.body,
         )}
@@ -97,7 +104,10 @@ export function SystemCheck({
 }
 
 /** The desktop app has no window of its own, so this is how it stops. */
-function Quit() {
+function Quit({ profiles }: { profiles: Profile[] }) {
+  const separate = profiles.filter(isSeparate)
+  const saved = separate.some((profile) => profile.remembered)
+  const ending = separate.some((profile) => !profile.remembered && profile.checkedAt)
   // Undefined until first used, so focus only returns to the button after a visit.
   const [asking, setAsking] = useState<boolean>()
   const { busy, error, run } = useAction()
@@ -120,8 +130,15 @@ function Quit() {
   return (
     <div className="health-quit" role="group" aria-label="Quit AgySwarm">
       <p id={id}>
-        <span className="warn">This stops active tasks and signs out separate Google accounts.</span> Closing
-        the browser alone keeps AgySwarm running.
+        <span className="warn">
+          {!saved
+            ? 'This stops active tasks and signs out separate Google accounts.'
+            : ending
+              ? 'This stops active tasks and signs out separate Google accounts that aren’t saved.'
+              : 'This stops active tasks.'}
+        </span>{' '}
+        {saved && 'Saved accounts reconnect when AgySwarm opens again. '}
+        Closing the browser alone keeps AgySwarm running.
       </p>
       <Problem>{error}</Problem>
       <div className="actions">
@@ -144,7 +161,8 @@ function Quit() {
   )
 }
 
-function Health({ profiles, demo, desktop }: { profiles: Profile[]; demo: boolean; desktop: boolean }) {
+function Health(props: { profiles: Profile[]; demo: boolean; desktop: boolean; edition?: Edition }) {
+  const { profiles, demo, desktop, edition } = props
   const [report, setReport] = useState<Report>()
   const { busy, error, run } = useAction()
   const check = useCallback(
@@ -157,11 +175,16 @@ function Health({ profiles, demo, desktop }: { profiles: Profile[]; demo: boolea
 
   const loading = !!busy || (!report && !error)
   const checks = report?.checks ?? []
-  const problems = checks.filter((tool) => !tool.ok && need(tool, profiles).required).length
+  const problems = checks.filter((tool) => !tool.ok && need(tool, profiles, edition).required).length
   const sample = demo || !!report?.demo
 
   return (
     <div className="health">
+      {edition && editionLabel[edition] && (
+        <p className="quiet" data-testid="health-edition">
+          {editionLabel[edition]}
+        </p>
+      )}
       <Problem>{error}</Problem>
       {report && (
         <ul className={'health-list' + (loading || error ? ' stale' : '')} aria-busy={loading}>
@@ -169,7 +192,7 @@ function Health({ profiles, demo, desktop }: { profiles: Profile[]; demo: boolea
             <ToolRow
               key={tool.id}
               tool={tool}
-              {...need(tool, profiles)}
+              {...need(tool, profiles, edition)}
               demo={sample}
               desktop={desktop}
               installSupported={report.installSupported}

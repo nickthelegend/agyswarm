@@ -715,6 +715,7 @@ function FullAccess(props: {
   const chosen = profiles.filter((profile) => agents.includes(profile.id))
   const native = chosen.filter((profile) => profile.runner === 'native')
   const separate = chosen.filter((profile) => profile.runner === 'private')
+  const standalone = chosen.filter((profile) => profile.runner === 'standalone')
   const docker = chosen.filter((profile) => profile.runner === 'docker')
   const list = (items: Profile[]) => items.map((profile) => profile.name).join(', ')
   return (
@@ -736,6 +737,15 @@ function FullAccess(props: {
               <span>
                 <b>{list(separate)}</b> can run any command in Linux with your permissions, including on files
                 shared from this computer. A separate account isn’t a security sandbox.
+              </span>
+            </li>
+          )}
+          {standalone.length > 0 && (
+            <li>
+              <ShieldAlert size={17} aria-hidden="true" />
+              <span>
+                <b>{list(standalone)}</b> can run any command in AgySwarm’s Linux VM, including on project
+                clones sent there, and can use the network. A separate account isn’t a security sandbox.
               </span>
             </li>
           )}

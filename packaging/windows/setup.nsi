@@ -1,8 +1,9 @@
 Unicode true
+!include "edition.nsh"
 !include "MUI2.nsh"
 !include "x64.nsh"
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\AgySwarm"
-Name "AgySwarm"
+Name "AgySwarm ${EDITION_LABEL}"
 OutFile "${PAYLOAD}-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\AgySwarm"
 RequestExecutionLevel user
@@ -10,7 +11,7 @@ SetCompressor /SOLID lzma
 SetCompressorDictSize 16
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "AgySwarm"
-VIAddVersionKey "FileDescription" "AgySwarm ${ARCH} Setup"
+VIAddVersionKey "FileDescription" "AgySwarm ${EDITION_LABEL} ${ARCH} Setup"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "AgySwarm contributors"
 
@@ -26,6 +27,20 @@ VIAddVersionKey "LegalCopyright" "AgySwarm contributors"
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
+
+; Check before touching any installed files. A running desktop process
+; keeps its bundled Node executable mapped. Never stop it during an upgrade.
+!macro RequireClosed
+  IfFileExists "$INSTDIR\runtime\node.exe" 0 app_closed
+  System::Call 'kernel32::CreateFileW(w "$INSTDIR\runtime\node.exe", i 0x40000000, i 0, p 0, i 3, i 0x80, p 0) p.r1'
+  IntCmp $1 -1 app_busy
+  System::Call 'kernel32::CloseHandle(p r1)'
+  Goto app_closed
+  app_busy:
+    MessageBox MB_ICONSTOP|MB_OK "Quit AgySwarm and try again. The bundled runtime is still in use or inaccessible." /SD IDOK
+    Abort
+  app_closed:
+!macroend
 
 Function .onInit
   SetShellVarContext current
@@ -47,9 +62,10 @@ Function .onInit
     MessageBox MB_ICONSTOP|MB_OK "The destination already contains files. Choose an unused installation path." /SD IDOK
     Abort
   ready:
+  !insertmacro RequireClosed
 FunctionEnd
 
-Section "AgySwarm with bundled Node.js (${ARCH})" Core
+Section "AgySwarm ${EDITION_LABEL} with bundled Node.js (${ARCH})" Core
   SectionIn RO
   SetRegView 64
   SetOutPath "$INSTDIR"
@@ -57,7 +73,8 @@ Section "AgySwarm with bundled Node.js (${ARCH})" Core
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\AgySwarm.lnk" "$INSTDIR\AgySwarm.exe"
-  WriteRegStr HKCU "${ARP}" "DisplayName" "AgySwarm"
+  WriteRegStr HKCU "${ARP}" "DisplayName" "AgySwarm ${EDITION_LABEL}"
+  WriteRegStr HKCU "${ARP}" "Edition" "${EDITION}"
   WriteRegStr HKCU "${ARP}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${ARP}" "DisplayIcon" "$INSTDIR\AgySwarm.exe"
   WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"
@@ -81,6 +98,7 @@ Function un.onInit
   StrCmp $0 "$INSTDIR" +3
     MessageBox MB_ICONSTOP|MB_OK "Run the uninstaller from the registered installation folder." /SD IDOK
     Abort
+  !insertmacro RequireClosed
 FunctionEnd
 
 Section "Uninstall"

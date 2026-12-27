@@ -4,15 +4,25 @@ A local development board and shared conversation for Google Antigravity CLI. Ch
 
 AgySwarm is an independent MIT-licensed derivative of [Loom](https://github.com/nickthelegend/loom). Its only agent runtime is the official `agy` CLI.
 
-## Download AgySwarm v0.3.0
+## Download AgySwarm v0.4.0
 
-| System | Intel / AMD x64 | ARM64 |
+**Windows** — Pick one edition for your processor. All three include the same board and let you mix worker types. The edition chooses which options you see first. Use **Show other options** when adding a worker to see the rest.
+
+- **Standalone** starts with **This computer** for one native account. For additional accounts, choose **Standalone** to run them in an app-managed Linux VM. No Docker, WSL or Lima is required. [Check download size and limits](#windows-standalone).
+- **WSL** starts with a separate account in your existing WSL 2 Ubuntu distribution.
+- **Docker** starts with a separate container. Use it if you already run Docker Desktop with Linux containers.
+
+| System and edition | Intel / AMD x64 | ARM64 |
 | --- | --- | --- |
-| Windows | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-win-x64-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-win-x64.zip) | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-win-arm64-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-win-arm64.zip) |
-| macOS 13.5+ | [Intel DMG](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-darwin-x64.dmg) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-darwin-x64.zip) | [Apple silicon DMG](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-darwin-arm64.dmg) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-darwin-arm64.zip) |
-| Linux (glibc) | [DEB](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-linux-x64.deb) · [RPM](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-linux-x64.rpm) · [tar.gz](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-linux-x64.tar.gz) | [DEB](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-linux-arm64.deb) · [RPM](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-linux-arm64.rpm) · [tar.gz](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-linux-arm64.tar.gz) |
+| Windows Standalone | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-win-x64-standalone-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-win-x64-standalone.zip) | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-win-arm64-standalone-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-win-arm64-standalone.zip) |
+| Windows WSL | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-win-x64-wsl-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-win-x64-wsl.zip) | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-win-arm64-wsl-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-win-arm64-wsl.zip) |
+| Windows Docker | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-win-x64-docker-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-win-x64-docker.zip) | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-win-arm64-docker-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-win-arm64-docker.zip) |
+| macOS 13.5+ | [DMG](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-darwin-x64.dmg) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-darwin-x64.zip) | [DMG](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-darwin-arm64.dmg) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-darwin-arm64.zip) |
+| Linux (glibc) | [DEB](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-linux-x64.deb) · [RPM](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-linux-x64.rpm) · [tar.gz](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-linux-x64.tar.gz) | [DEB](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-linux-arm64.deb) · [RPM](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-linux-arm64.rpm) · [tar.gz](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-linux-arm64.tar.gz) |
 
-[All releases](https://github.com/nickthelegend/agyswarm/releases) · [SHA256SUMS](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/SHA256SUMS) · [Source](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-source.zip) · [npm tarball](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/agyswarm-0.3.0.tgz)
+[SHA256SUMS](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/SHA256SUMS) · [Source ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-source.zip) · [npm tarball](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/agyswarm-0.4.0.tgz)
+
+[All releases](https://github.com/nickthelegend/agyswarm/releases) · [Setup instructions](#first-run) · [Upgrade or change editions](#upgrading)
 
 The desktop packages include Node.js. The Windows binaries are unsigned and the Mac application is ad-hoc signed without Apple notarization. Your OS may warn or block opening them. Compare the SHA-256 digest with SHA256SUMS using `Get-FileHash .\filename` in PowerShell, `shasum -a 256 filename` on macOS or `sha256sum filename` on Linux.
 
@@ -20,15 +30,23 @@ The desktop packages include Node.js. The Windows binaries are unsigned and the 
 
 ## First run
 
-- **Windows** — Run Setup for your account and open AgySwarm from Start. For a portable installation, extract the entire ZIP and open `Launch.cmd`.
-- **Mac** — Open the DMG, drag AgySwarm into Applications and open the app. In an extracted portable ZIP, open `Launch.command`.
-- **Linux** — Install the downloaded package with `sudo apt install ./AgySwarm-0.3.0-linux-x64.deb` or `sudo dnf install ./AgySwarm-0.3.0-linux-x64.rpm`, substituting the actual filename. Run `agyswarm` or use the desktop entry. For the tarball, extract the folder and run `./agyswarm`. Use a desktop keyring for native sign-in. You can paste a project path if Zenity is unavailable.
+- **Windows** — Run Setup for your Windows account and open AgySwarm from Start. For the portable app, extract the entire ZIP and double-click `AgySwarm.exe`. Keep `Launch.cmd` for command-line use.
+- **Mac** — Open the DMG, drag AgySwarm into Applications and open the app. Choose ARM64 for Apple silicon. For the portable ZIP, extract it and run `Launch.command`.
+- **Linux** — Install the downloaded package with `sudo apt install ./filename.deb` or `sudo dnf install ./filename.rpm` using its actual filename. Run `agyswarm` or use the desktop entry. For the tarball, extract the folder and run `./agyswarm`. Use a desktop keyring for native sign-in. You can paste a project path if Zenity is unavailable.
 
-**Desktop launch** opens the dashboard in your browser without a terminal. Closing the tab keeps the app running. Open AgySwarm again to return to the same dashboard. Use **System check → Quit AgySwarm** before updating or uninstalling. Quitting stops active work and ends private sign-ins.
+**Desktop launch** opens the dashboard in your browser without a terminal. Closing the tab keeps the app running. Open AgySwarm again to return to that dashboard. Choose **System check → Quit AgySwarm** to stop active work and close the server.
 
-**Portable and CLI launchers** run in a terminal. Keep that window open. To preview without signing in, run `./Launch.command --demo` on Mac, `.\Launch.cmd --demo` in Windows PowerShell or `./agyswarm --demo` in the Linux portable folder. Use the same launcher with `doctor` to check Git, Antigravity and Docker.
+**Command-line launchers** run in a terminal. Keep that window open. To preview without signing in, run `./Launch.command --demo` on Mac, `.\Launch.cmd --demo` in Windows PowerShell or `./agyswarm --demo` in the Linux portable folder. Use the same launcher with `doctor` to check Git, Antigravity and Docker.
 
-To use a separate copy of the official Antigravity CLI just for this app, run `.\Launch.cmd install-cli` or `./Launch.command install-cli` once. This optional command downloads version 1.6.4 from Google, checks its SHA-512 digest and places it in the app’s local data directory. It leaves your system CLI and shell settings alone. Use it if your existing CLI lacks browser links. Restart AgySwarm after installation.
+### Upgrading
+
+Wait for active work to finish and quit AgySwarm before installing an update or opening another edition. Windows Setup uses the same per-user installation folder, Start menu shortcut and uninstall entry across editions. Run the new installer in the same location, or extract a new portable ZIP into a fresh folder. The desktop app reopens an existing instance if you leave it running.
+
+Your board and workers stay in the same data folder, normally `%USERPROFILE%\.agyswarm` on Windows. Existing workers keep their original environment. Switching editions does not move Google sign-ins or convert a Docker worker into a Standalone worker. Use **Add account** to create a different worker. Keep your original data folder in place for saved sign-ins and the VM. Uninstalling the Windows app leaves this data on disk.
+
+### Native CLI and source builds
+
+To use a separate copy of the official Antigravity CLI just for this app, run `.\Launch.cmd install-cli` or `./Launch.command install-cli` once. This optional command downloads version 1.6.4 from Google (about 335 MB for Windows x64 or 311 MB for Windows ARM64), checks its SHA-512 digest and places it in the app’s local data directory. It leaves your system CLI and shell settings alone. Use it if your existing CLI lacks browser links. Restart AgySwarm after installation.
 
 For a source checkout on any supported system, install Node.js 22.18 or newer, then run the following from the project root.
 
@@ -47,30 +65,52 @@ Choose **System check** on the welcome screen or in the sidebar to test Git, Ant
 ## Connect accounts
 
 1. Install [Git](https://git-scm.com/downloads) 2.38 or newer and configure your commit name and email. Open a trusted Git repository with an initial commit on a named branch.
-2. Choose **This computer** for the sign-in shared with your installed Antigravity tools, or **Separate Google account** for a private worker. Give it a name and choose **Add worker account**.
-3. On a private worker, choose **Set up** once if prompted. Review the changes listed for your system below. Click **Sign in with Google**, then **Open Google sign-in**. To choose a different browser or profile, use **Copy Google link** on the same computer. Select the intended account on Google's own page. The official CLI receives the browser callback directly. Return to the board and wait for the model list.
-4. Choose **Start chatting** or **Open board**. To connect another account, use **+** beside the workers, select **Separate Google account** and repeat. You can also choose **Add an account without Docker** from an old Docker worker. This creates a fresh worker and keeps existing tasks and sign-ins separate.
-5. Pick a preferred model in account details or select one per task. Refresh to fetch the model list and current quota report. Each worker runs one turn at a time. Send to multiple workers in Chat to run them in parallel.
+2. Choose **This computer** for one native sign-in, or choose a separate environment. Windows downloads offer **Standalone**, **WSL** and **Docker**. Mac and Linux offer **Separate Google account** and **Show Docker option**. Name the worker and choose **Add worker account**.
+3. For a separate worker without Docker, review the setup details and choose **Set up** if prompted. On Windows, decide whether to leave **Keep me signed in** checked. Choose **Sign in with Google**, then **Open Google sign-in**. Use **Copy Google link** for another browser profile on the same computer. Check the account on Google's page. The CLI receives the browser callback directly. [Native and Docker sign-in](#other-sign-in-choices)
+4. Return to the board and wait for the model list. Choose **Start chatting** or **Open board**. To add another worker, select **Add account** beside the workers. If a Docker worker is waiting for setup, **Add an account without Docker** lets you create another worker.
+5. Choose a preferred model in account details or select one per task. **Refresh** fetches the available models and quota report. Each worker runs one turn at a time. Select multiple workers in Chat to run them in parallel.
+
+Use one authorized Google account per worker. AgySwarm cannot verify whether two browser sign-ins used different accounts. It never rotates accounts to retry a limit. Follow [Google’s account and headless CLI rules](https://antigravity.google/docs/faq/#can-i-use-antigravity-cli-headless-mode-from-another-harness-or-share-accounts). No subscription is included.
 
 ### Private workers without Docker
 
+Each private worker gets a separate Linux home, CLI history, D-Bus session and GNOME Keyring. Confirmed setup downloads Google's Antigravity CLI 1.6.4 and verifies the archive and Linux executable against pinned SHA-512 digests. Use trusted projects. Workers in the same Linux environment share a system user, file permissions and network access. They can reach other workers' files. Separate sign-ins do not provide a security sandbox.
+
+#### Windows Standalone
+
+Each turn uses a fresh guest path. Follow-ups reuse the task’s files and include up to eight previous request and reply pairs, capped at 1,600 characters per message. Chat uses the thread’s sharing settings. AgySwarm does not ask the CLI to resume a conversation from a removed directory.
+
+The native **This computer** option runs without a VM. For a separate **Standalone** worker, enable **OpenSSH Client** in Windows Optional Features if missing. AgySwarm uses Windows `ssh.exe`, `ssh-keygen.exe` and `tar.exe` plus Git. You can leave OpenSSH Server disabled on Windows. [Windows OpenSSH setup](https://learn.microsoft.com/windows-server/administration/openssh/openssh_install_firstuse)
+
+- **First setup** downloads about **580 MB plus Ubuntu packages**. That includes about 446 MB for QEMU, Ubuntu 24.04 Minimal and 7-Zip tools, then 133 MB for the Linux CLI. The app verifies these downloads and extracts the required tools locally. Allow several GB of free space. Keep AgySwarm open while the machine boots and installs packages.
+- **One VM per data folder** serves all Standalone workers. It runs up to two tasks at once and queues additional turns. It uses 2 virtual CPUs, 2 GiB of RAM and a growing 16 GiB virtual disk under `~/.agyswarm/standalone`. OpenSSH connects over loopback and forwards the browser callback. Quitting AgySwarm stops the VM and retains its disk. QEMU software emulation can make setup, builds and tests slow. On ARM64, this worker is **experimental** and needs [Windows 11 with x64 emulation](https://learn.microsoft.com/windows/arm/apps-on-arm-x86-emulation).
+- **Each turn** starts with a copy of the task checkout. The VM has no host folder mount. AgySwarm transfers tracked and nonignored untracked files, including pending edits, and creates a temporary Git repository there. The guest sees a fresh baseline without the original Git history. It returns the file changes as a patch to the task checkout for review. Ignored build output and ignored dependency folders stay behind. Guest commits return as edits.
+- **Transfer limits** are 40,000 files and 128 MiB of Git-visible content before and after the turn. The outgoing tar archive must also fit within 128 MiB including overhead, and the return patch within 32 MiB. Use regular files with portable filenames. Links, submodules and conflicting paths can block the transfer. Avoid editing the task checkout while a turn runs. Choose another worker type for larger repositories or projects that rely on links.
+
+#### WSL, macOS and Linux
+
 | Host | What the app needs |
 | --- | --- |
-| Windows | An existing [WSL 2](https://learn.microsoft.com/windows/wsl/install) distribution named `Ubuntu`, initialized with a regular user. AgySwarm runs the Linux tools in the background. Checking a worker can wake Ubuntu. |
-| macOS | [Lima 2 or later](https://lima-vm.io/docs/installation/). Setup creates or starts a dedicated Ubuntu 24.04 VM called `agyswarm` under `~/.agyswarm-lima`. It mounts the AgySwarm profiles folder read/write. Allow space for the Linux disk. |
-| Linux | A non-root user with Bash, D-Bus, GNOME Keyring, Git, util-linux, coreutils, curl, tar, gzip and CA certificates installed. The worker reports missing packages. |
+| Windows WSL | An existing [WSL 2](https://learn.microsoft.com/windows/wsl/install) distribution named `Ubuntu`. Open Ubuntu once and create a regular user. Check the name and version with `wsl --list --verbose`. A worker check can wake Ubuntu. WSL may expose Windows drives and host programs. |
+| macOS | [Lima 2 or later](https://lima-vm.io/docs/installation/). Setup creates or starts an Ubuntu 24.04 VM called `agyswarm` under `~/.agyswarm-lima`. It mounts the AgySwarm profiles folder read/write. Allow space for the Linux disk. |
+| Linux | A regular user with Bash, D-Bus, GNOME Keyring, Git, util-linux, coreutils, curl, tar, gzip and CA certificates installed. The worker reports missing packages. |
 
-The first setup may take several minutes. On Windows and Mac, confirmed setup can install missing Ubuntu packages with administrator privileges inside the guest. Linux hosts need their own system packages. The installer verifies both the Google archive and the Antigravity CLI 1.6.4 executable against pinned SHA-512 digests. Workers run as a regular Linux user. Install any project-specific tools in that Linux environment.
+On WSL and Mac, confirmed setup can install missing Ubuntu packages as root inside the guest. Linux hosts need their own system packages. Install project tools in the environment where the worker runs. WSL and Lima can keep running after you quit.
 
-Each private worker has a separate Linux home and CLI history, a private D-Bus session and a temporary encrypted GNOME Keyring. **Disconnect** or **Quit AgySwarm** ends the private sign-in. You’ll need to sign in again. Profile data, chats, task clones and any guest installation remain. The Linux environment may stay running. Use the same Google account when returning to a worker. Create a new worker for a different account.
+Keep Google links private. Copying puts a link on your system clipboard. Sign-in times out after ten minutes. If a browser sign-in stalls, cancel and retry on the same computer with localhost forwarding enabled. [WSL networking](https://learn.microsoft.com/windows/wsl/networking) · [Lima forwarding](https://lima-vm.io/docs/config/port/)
 
-**Protect your accounts.** This separates CLI sign-ins and workspaces. It is not a security sandbox. Workers under one Linux user share that user's file permissions and can run tools on shared files. WSL may expose Windows drives and host programs. Use trusted projects and review full-access requests carefully. Never share a Google link. The app keeps it in memory only while waiting, for up to ten minutes. Copying puts it on the system clipboard. If sign-in stalls, cancel and retry in a browser on this computer with localhost forwarding enabled. [WSL networking](https://learn.microsoft.com/windows/wsl/networking) · [Lima forwarding](https://lima-vm.io/docs/config/port/)
+#### Keep me signed in
+
+For **Standalone and WSL on Windows**, this optional checkbox starts selected. The official CLI stores its sign-in in the worker's Linux keyring. AgySwarm uses [Windows DPAPI](https://learn.microsoft.com/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) to protect a random keyring unlock value for your Windows user and profile folder. Protect the whole data folder and your OS account. Processes running as you may be able to unlock saved sessions. DPAPI does not encrypt your chats, task files or VM disk.
+
+AgySwarm tries to reconnect saved workers at startup, which can start the VM or Ubuntu. If the saved sign-in has expired, open the account and sign in again. To end a saved sign-in, reconnect the worker and choose **Sign out**. This runs the official CLI's logout for that worker. Your chats and task files remain.
+
+Clear **Keep me signed in** before connecting for a temporary session. Temporary sessions, including private workers on Mac and Linux, end on **Disconnect** or when AgySwarm quits.
 
 ### Other sign-in choices
 
-**This computer** opens the default browser through Antigravity CLI. **System check → Install for AgySwarm only** installs the supported release if necessary. The older native **Use another browser** and optional **Show Docker option → Docker** flows use the terminal for manual code entry. [Docker setup and limits](docker/README.md)
-
-The native CLI can reuse the OS sign-in shared with Antigravity and IDE extensions. Changing only a home directory cannot guarantee independent accounts. Use one profile per authorized account. AgySwarm enforces one simultaneous worker per profile. It cannot verify that you chose different Google identities in two browser sign-ins. It never switches accounts to retry a limit. [Authentication](https://antigravity.google/docs/install/?tab=cli) · [Google’s rules for wrappers and accounts](https://antigravity.google/docs/faq/#can-i-use-antigravity-cli-headless-mode-from-another-harness-or-share-accounts)
+- **This computer** uses the native CLI and can reuse your [operating system’s Antigravity sign-in](https://antigravity.google/docs/install/?tab=cli). AgySwarm allows one native worker. Install the CLI through **System check → Install for AgySwarm only** if needed. Choose **Sign in with Google** to use the default browser. **Use another browser** opens a terminal for manual code entry.
+- **Docker** needs a running local Docker Linux engine. Start Docker Desktop in Linux container mode. Choose **Get Google sign-in link**, then create or unlock this worker's keyring in the terminal. Choose **Open Google sign-in** and paste Google's code only into the official CLI terminal. Keep the passphrase for future unlocks. **Stop container** locks the keyring and keeps the worker's volume. [Docker setup and limits](docker/README.md)
 
 ## Work with the agents
 
@@ -84,7 +124,7 @@ The native CLI can reuse the OS sign-in shared with Antigravity and IDE extensio
 | Follow up | Continue in the task’s checkout using its CLI conversation ID when available. |
 | Apply | Preview the diff, confirm, and AgySwarm commits all nonignored task changes and merges into the original branch. A dirty source, changed branch or conflicting merge needs your attention. Closing without merging leaves the checkout on disk. |
 
-Tasks start from committed HEAD. Uncommitted and ignored project files, local dependencies and untracked configuration stay in the original folder. Native tasks use Git worktrees. Private and Docker tasks use shallow standalone clones with no remote. Plan replies can reuse a checkout for the same worker and chat while HEAD stays the same. Edit follow-ups build on that worker’s pending changes. Review the latest turn before merging. The Docker image includes Node and Git. Add any other required toolchains yourself. The CLI may deny tools requiring approval in headless mode.
+Tasks start from committed HEAD. Uncommitted and ignored project files, local dependencies and untracked configuration stay in the original folder. Native tasks use Git worktrees. Private and Docker tasks use shallow local clones with no remote. Plan replies can reuse a checkout for the same worker and chat while HEAD stays the same. Edit follow-ups build on that worker’s pending changes. Review the latest turn before merging. The Docker image includes Node and Git. Add any other required toolchains yourself. The CLI may deny tools requiring approval in headless mode.
 
 Inspect binary files and large patches in the checkout. The inline preview is capped at 64,000 bytes. Applying a task can include more than the displayed excerpt. Native cleanup removes only clean worktrees and retains branches. Private and Docker clones remain for manual review and cleanup. Stop a container when finished to lock its keyring. Closing the browser or server alone leaves it running.
 
@@ -111,7 +151,7 @@ Inspect binary files and large patches in the checkout. The inline preview is ca
 
 - Token totals come from [CLI streaming results](https://antigravity.google/docs/cli/headless/). Interim step counts are replaced by the final result. Cached and thinking tokens are breakdowns. Missing counters are unavailable. Only turns launched here contribute to the totals.
 - **Quota** shows the last provider report from `agy usage` or the older `agy --print /usage`. The optional plan name is your label. [Quota availability](https://antigravity.google/docs/cli/commands/usage/) depends on the account and version. Limits can be per model group and time window. There is no conversion from tokens to subscription balance.
-- The server binds to 127.0.0.1. Keep the private dashboard URL to yourself. AgySwarm stores prompts, responses, usage, checkout paths and profile settings in plain local files under `~/.agyswarm`. Treat that folder, Linux worker homes under `~/.local/share/agyswarm/private` in the guest or Linux host, and Docker volumes as private. Changes and prompts can be sent to Google by the CLI. There is no application analytics service.
+- The server binds to 127.0.0.1. Keep the private dashboard URL to yourself. AgySwarm stores prompts, responses, usage, checkout paths and profile settings in plain local files under `~/.agyswarm`. Protect that folder, including the Standalone VM disk and SSH identity. Also protect Docker volumes and the Linux worker homes and keyrings under `~/.local/share/agyswarm` in the guest or Linux host. Changes and prompts can be sent to Google by the CLI. There is no application analytics service.
 - Worktrees separate edits. They provide no OS sandbox. Native tools run as your OS user. Container tools can access the account's other task folders and the network. Use only trusted repositories, instructions and accounts you control.
 - On restart, interrupted turns require manual retry. Previously queued tasks are paused to avoid unexpected usage.
 
@@ -120,13 +160,14 @@ Inspect binary files and large patches in the checkout. The inline preview is ca
 ```text
 agyswarm [folder] [--port 0] [--no-open]
 agyswarm --demo
+agyswarm --desktop
 agyswarm doctor
 agyswarm install-cli
 agyswarm login <session-id> [--manual]
 agyswarm --home <data-folder>
 ```
 
-For portable builds replace `agyswarm` with `.\Launch.cmd` or `./Launch.command`. For a local source build use `node dist/src/cli.js`. If you use a custom data directory, supply the same `--home` on manual login. Use `DOCKER_CONTEXT` to select an existing local Docker context before launch. Set `AGYSWARM_HOME` to change the default directory or `AGYSWARM_AGY_BIN` to point to an absolute native CLI executable path.
+For portable builds use `.\Launch.cmd` on Windows, `./Launch.command` on Mac or `./agyswarm` on Linux. The `login` command handles native and Docker workers. Sign in to private workers through the dashboard. For a local source build use `node dist/src/cli.js`. If you use a custom data directory, supply the same `--home` on manual login. Use `DOCKER_CONTEXT` to select an existing local Docker context before launch. Set `AGYSWARM_HOME` to change the default directory or `AGYSWARM_AGY_BIN` to point to an absolute native CLI executable path.
 
 ## Development
 
@@ -137,7 +178,11 @@ npm run ui-test
 npm pack
 ```
 
-Run `bash docker/smoke.sh` on a Docker-enabled Linux or macOS machine to exercise disposable workers. Run `npm run portable` on a Mac or Linux host with curl, tar, unzip and zip to create all six portable ZIPs in `release/`. The build verifies the pinned Node.js downloads against their checksums. To build a single target, use `npm run portable -- --target win-x64` or substitute another OS and architecture. The [Desktop installers workflow](.github/workflows/release.yml) builds and tests the desktop files for each target, assembles checksums and optionally creates a draft release from main. The packaging scripts are `bash scripts/windows.sh` (Ubuntu with NSIS), `bash scripts/macos.sh` (Mac with Xcode command-line tools) and `bash scripts/linux.sh` (Ubuntu with the tools listed in that file). Each accepts an optional architecture, `x64` or `arm64`. The test suite uses temporary repositories and controlled CLI fixtures. No Google subscription is needed for tests.
+Run `bash docker/smoke.sh` on a Docker-enabled Linux or macOS machine to exercise disposable workers.
+
+Run `npm run portable` on a Mac or Linux host with curl, tar, unzip, zip and NSIS 3.08+ (`makensis`) to create ten ZIPs in `release/`. Windows needs NSIS for the desktop launcher. Each Windows architecture produces three ZIPs. The two Linux ZIPs are intermediate files for the Linux packaging script. The build verifies the pinned Node.js downloads against their checksums. To build a single target, use `npm run portable -- --target win-x64` or substitute another OS and architecture.
+
+The [Desktop installers workflow](.github/workflows/release.yml) builds and tests the packages. When creating a draft release from main, it checks all 24 filenames and adds `SHA256SUMS`. The packaging scripts are `bash scripts/windows.sh` (Ubuntu with NSIS), `bash scripts/macos.sh` (Mac with Xcode command-line tools) and `bash scripts/linux.sh` (Ubuntu with the tools listed in that file). Each accepts an optional architecture, `x64` or `arm64`. The test suite uses temporary repositories and controlled CLI fixtures. No Google subscription is needed for tests.
 
 Additional checks after building are available for local integrations.
 
@@ -145,6 +190,6 @@ Additional checks after building are available for local integrations.
 | --- | --- |
 | `npm run verify:cli -- /absolute/path/to/agy` | Exercises the installed CLI’s MCP add, list, update, enable, disable and remove operations in disposable profiles. |
 | `npm run verify:workers` | Starts two offline Docker workers using the local `agyswarm-worker:1` image. Tests link delivery and cancellation with separate keyrings and no Google connection. Build the image from `docker/` first. |
-| `npm run verify:portable` | Extracts the current platform ZIP to a temporary path containing spaces, tests the launcher, checks demo and empty live workspaces, and closes both test processes. |
+| `npm run verify:portable` | Tests the current platform’s portable archives in a path with spaces, including demo and empty live workspaces. On Windows it checks the edition and desktop quit action in all three ZIPs. |
 
 [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

@@ -7,6 +7,7 @@ import { mkdir } from 'node:fs/promises'
 import type { Readable } from 'node:stream'
 import { stripVTControlCharacters } from 'node:util'
 import { agyBin, profileEnv, type Runner } from './agy.js'
+import { browserTunnel } from './bundle-vm.js'
 import { cancelPrivate, privateCommand, jobId } from './private.js'
 import { dockerCommand } from './docker.js'
 
@@ -151,7 +152,12 @@ export async function browserLogin(home: string, signal: AbortSignal): Promise<v
 // Run the browser flow inside the private environment. Chrome, Edge or Safari
 // returns to agy's own localhost listener. Only an outbound URL goes to the
 // authenticated dashboard; never relay a code or persist the CLI transcript.
-export async function privateLogin(home: string, signal: AbortSignal, onUrl: (url: string) => void) {
+export async function privateLogin(
+  home: string,
+  signal: AbortSignal,
+  onUrl: (url: string) => void,
+  standalone = false,
+) {
   signal.throwIfAborted()
   const id = jobId()
   const { bin, args, ...options } = privateCommand(home, undefined, id)
@@ -160,6 +166,9 @@ export async function privateLogin(home: string, signal: AbortSignal, onUrl: (ur
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
+  let tunnel: Promise<void> | undefined
+  let closeTunnel: (() => void) | undefined
+  let tunnelError: Error | undefined
   let notified = false
   let stopping: Promise<void> | undefined
   let force: NodeJS.Timeout | undefined
@@ -174,9 +183,12 @@ export async function privateLogin(home: string, signal: AbortSignal, onUrl: (ur
       })
   }
   signal.addEventListener('abort', stop, { once: true })
-  const timeout = setTimeout(() => {
-    if (!notified) stop()
-  }, 45000)
+  const timeout = setTimeout(
+    () => {
+      if (!notified) stop()
+    },
+    standalone ? 120000 : 45000,
+  )
   for (const stream of [child.stdout, child.stderr]) {
     let tail = ''
     stream.setEncoding('utf8').on('data', (chunk: string) => {
@@ -200,14 +212,26 @@ export async function privateLogin(home: string, signal: AbortSignal, onUrl: (ur
         }
         notified = true
         tail = ''
-        onUrl(url)
+        if (!standalone) onUrl(url)
+        else
+          tunnel = browserTunnel(url)
+            .then((close) => {
+              closeTunnel = close
+              if (!signal.aborted && child.exitCode === null) onUrl(url)
+            })
+            .catch((error) => {
+              tunnelError = error
+              stop()
+            })
         return
       }
     })
   }
   try {
     const [code] = await once(child, 'close')
+    await tunnel
     await stopping
+    if (tunnelError) throw tunnelError
     signal.throwIfAborted()
     if (code !== 0 || !notified || stopping)
       throw new Error(
@@ -216,6 +240,7 @@ export async function privateLogin(home: string, signal: AbortSignal, onUrl: (ur
           : 'Antigravity did not provide a browser link. Check the Linux worker setup and try again.',
       )
   } finally {
+    closeTunnel?.()
     clearTimeout(timeout)
     clearTimeout(force)
     signal.removeEventListener('abort', stop)

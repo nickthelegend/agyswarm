@@ -23,9 +23,10 @@ import {
   compact,
   errorOf,
   isReady,
+  isSeparate,
   lastTurn,
   modelOf,
-  runnerLabel,
+  runnerName,
   since,
   statusLabel,
   tokensOf,
@@ -311,7 +312,7 @@ function TaskDetails({
       ))}
 
       {resumable && !task.message && !task.superseded && (
-        <FollowUp task={task} separate={agent?.runner === 'private'} />
+        <FollowUp task={task} separate={!!agent && isSeparate(agent)} />
       )}
       {task.message && !task.superseded && <p className="quiet">Continue this conversation in Chat.</p>}
 
@@ -680,7 +681,7 @@ function AccountDetails({
         <Avatar profiles={state.profiles} id={profile.id} large />
         <div>
           <h2 className="inspector-title">{profile.name}</h2>
-          <p>{[profile.plan, runnerLabel[profile.runner]].filter(Boolean).join(' · ')}</p>
+          <p>{[profile.plan, runnerName(profile.runner, state.edition)].filter(Boolean).join(' · ')}</p>
         </div>
         <button type="button" className="icon-button" aria-label={'Edit ' + profile.name} onClick={onEdit}>
           <Pencil size={16} />

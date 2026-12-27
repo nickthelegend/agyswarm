@@ -4,7 +4,7 @@ import { ArrowRight, Check, MessageSquare, SquareKanban } from 'lucide-react'
 import type { Project, State } from '../src/model.js'
 import { AccountForm, Connect, ProjectForm } from './forms.js'
 import { SystemCheck } from './health.js'
-import { isReady } from './lib.js'
+import { editionLabel, isReady } from './lib.js'
 import { Mark } from './ui.js'
 
 /* Loom's warp, gathered: many threads fall into one. */
@@ -91,6 +91,11 @@ export function Setup(props: {
       <div className="setup-body">
         <Mark size={52} />
         <h1>Welcome to AgySwarm</h1>
+        {state.edition && editionLabel[state.edition] && (
+          <p className="setup-edition" data-testid="edition">
+            {editionLabel[state.edition]}
+          </p>
+        )}
         <ol className="steps">
           <Step number={1} title="Open a Git repository" done={project?.name} open={!project}>
             <ProjectForm onDone={onProject} />
@@ -150,7 +155,9 @@ export function Setup(props: {
                 <AccountForm
                   profiles={state.profiles}
                   demo={state.demo}
+                  edition={state.edition}
                   local={adding === 'native'}
+                  withoutDocker={adding === 'private'}
                   onDone={(profile) => {
                     setSelected(profile.id)
                     setAdding(undefined)
@@ -170,6 +177,7 @@ export function Setup(props: {
           profiles={state.profiles}
           demo={state.demo}
           desktop={state.desktop}
+          edition={state.edition}
         />
       </div>
     </main>

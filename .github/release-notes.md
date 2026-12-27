@@ -1,33 +1,49 @@
-AgySwarm is a local development board and shared coding chat for Google Antigravity CLI. Give each account its own worker, send a task to one or more workers, and review changes before applying them to your project.
+AgySwarm v0.4.0 adds three Windows editions and optional saved sign-ins for Standalone and WSL workers. Choose a Google Antigravity account and model for each task, run workers in parallel, then review their edits before applying them to your project.
 
-## Connect multiple Google accounts without Docker
+## Choose a Windows edition
 
-1. Open the installed desktop app, choose a Git project and click **Add account** on the board. If your old worker is stuck waiting for Docker, choose **Add an account without Docker**.
-2. Choose **Separate Google account** and name the worker. Select **Set up** if prompted, then **Sign in with Google**.
-3. Click **Open Google sign-in** or **Copy Google link** for another browser on this computer. Choose your account on Google's page. Return to AgySwarm for model selection, shared chat and parallel tasks.
+Install **one** edition. They share the same board and worker types. The edition sets the initial choices. **Show other options** lets you mix workers.
 
-**Requirements** are WSL 2 with an initialized Ubuntu distribution named `Ubuntu` on Windows, Lima 2+ on Mac, or Linux with D-Bus and GNOME Keyring. Confirmed setup can install Ubuntu packages in the guest and downloads a verified Google CLI. The Mac guest mounts AgySwarm’s profiles directory read/write. [Setup guide](https://github.com/nickthelegend/agyswarm#private-workers-without-docker)
+- **Standalone** starts with **This computer** for one native account. For another account, choose **Standalone**. AgySwarm manages an Ubuntu VM without Docker, WSL or Lima. Read the [requirements and limits](https://github.com/nickthelegend/agyswarm/blob/v0.4.0/README.md#windows-standalone) before setup.
+- **WSL** uses an existing WSL 2 distribution named `Ubuntu`. Open it once to create a regular user. Confirmed setup can install missing Linux packages there.
+- **Docker** needs Docker Desktop in Linux container mode. Choose **Get Google sign-in link**, unlock the keyring in the terminal, sign in on Google's page and paste the code only into the official CLI terminal. **Stop container** locks that worker's keyring.
 
-**Session lifetime** is until you disconnect or quit. The app keeps private keyrings separate. Workers share OS user permissions, so use trusted projects. No credentials are transferred from older workers. Your native account and optional Docker workers are still available.
+## Downloads
 
-**Desktop launch** opens the browser without a terminal. Closing the tab keeps the server running. Open the app again to return, or choose **System check → Quit AgySwarm** to stop it. Close previous versions before upgrading.
-
-## Pick your download
-
-| System | Intel / AMD x64 | ARM64 |
+| System and edition | Intel / AMD x64 | ARM64 |
 | --- | --- | --- |
-| Windows | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-win-x64-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-win-x64.zip) | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-win-arm64-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-win-arm64.zip) |
-| macOS 13.5+ | [Intel DMG](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-darwin-x64.dmg) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-darwin-x64.zip) | [Apple silicon DMG](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-darwin-arm64.dmg) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-darwin-arm64.zip) |
-| Linux (glibc) | [DEB](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-linux-x64.deb) · [RPM](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-linux-x64.rpm) · [tar.gz](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-linux-x64.tar.gz) | [DEB](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-linux-arm64.deb) · [RPM](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-linux-arm64.rpm) · [tar.gz](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-linux-arm64.tar.gz) |
+| Windows Standalone | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-win-x64-standalone-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-win-x64-standalone.zip) | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-win-arm64-standalone-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-win-arm64-standalone.zip) |
+| Windows WSL | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-win-x64-wsl-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-win-x64-wsl.zip) | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-win-arm64-wsl-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-win-arm64-wsl.zip) |
+| Windows Docker | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-win-x64-docker-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-win-x64-docker.zip) | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-win-arm64-docker-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-win-arm64-docker.zip) |
+| macOS 13.5+ | [DMG](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-darwin-x64.dmg) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-darwin-x64.zip) | [DMG](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-darwin-arm64.dmg) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-darwin-arm64.zip) |
+| Linux (glibc) | [DEB](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-linux-x64.deb) · [RPM](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-linux-x64.rpm) · [tar.gz](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-linux-x64.tar.gz) | [DEB](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-linux-arm64.deb) · [RPM](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-linux-arm64.rpm) · [tar.gz](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-linux-arm64.tar.gz) |
 
-[SHA256SUMS](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/SHA256SUMS) · [Source](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/AgySwarm-0.3.0-source.zip) · [npm tarball](https://github.com/nickthelegend/agyswarm/releases/download/v0.3.0/agyswarm-0.3.0.tgz)
+[SHA256SUMS](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/SHA256SUMS) · [Source ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/AgySwarm-0.4.0-source.zip) · [npm tarball](https://github.com/nickthelegend/agyswarm/releases/download/v0.4.0/agyswarm-0.4.0.tgz)
 
-On Windows run Setup and open AgySwarm from Start. On macOS drag AgySwarm into Applications. On Linux use the DEB for Debian or Ubuntu, or the RPM for Fedora.
+Desktop packages include Node.js. Verify the SHA-256 digest against **SHA256SUMS**. Windows binaries are unsigned. The Mac app is ad-hoc signed without Apple notarization. Your OS may warn or block launch. Source and npm builds need Node.js 22.18+.
 
-Portable builds include Node.js too. Extract the Windows or Mac ZIP and run **Launch.cmd** or **Launch.command**. On Linux extract the **tar.gz** and run `./agyswarm`. Add `--demo` to try the board offline.
+- **Windows** — Run Setup and open AgySwarm from Start, or extract the whole ZIP and open `AgySwarm.exe`. Use `Launch.cmd` for CLI commands.
+- **Mac** — Drag the app from the DMG to Applications, or extract the ZIP and run `Launch.command`. Choose ARM64 for Apple silicon.
+- **Linux** — Install the DEB on Debian or Ubuntu, or the RPM on Fedora. For the tarball, extract it and run `./agyswarm`. Add `--demo` to any command-line launcher for an offline preview.
 
-**Before you install** — The Windows installers are unsigned and the Mac apps are ad-hoc signed without Apple notarization. Your OS may warn or block launch. Use the included SHA256SUMS to check downloads. The source and npm tarball are available for users with Node.js 22.18+.
+## Connect a worker
 
-**First run** — Use **System check** to verify Git 2.38+ and install the native CLI if needed. Sign in with accounts you own and are authorized to use. No subscription is included. Portable command-line launchers still open a terminal.
+1. Open a trusted Git repository with an initial commit. Use **System check** to check Git 2.38+ and install the native CLI if needed. **This computer** can reuse the OS sign-in shared with Antigravity.
+2. Choose **Add account**, name your worker and select **Add worker account**. For a separate worker without Docker, choose **Set up** if prompted. On Mac this needs Lima 2+ and mounts the profiles folder read/write. Linux needs D-Bus and GNOME Keyring.
+3. Choose **Sign in with Google** and **Open Google sign-in** for a private worker. Select the correct Google account in a browser on this computer. The CLI receives the callback. Keep sign-in links private. Use only accounts you are authorized to use. No subscription is included.
 
-[Setup and usage](https://github.com/nickthelegend/agyswarm#first-run) · [Report an issue](https://github.com/nickthelegend/agyswarm/issues)
+**Keep me signed in** is optional and initially checked for Windows Standalone and WSL workers. Windows DPAPI protects the worker's keyring unlock value for the current Windows user and profile folder. The CLI keeps the sign-in in a separate Linux keyring. AgySwarm tries to reconnect saved workers on startup. Choose **Sign out** on a connected worker to end its saved sign-in. Uncheck the option for a temporary session that ends on disconnect or quit.
+
+## Standalone requirements
+
+A separate Standalone worker needs Windows OpenSSH Client, `tar.exe` and Git. First setup downloads about **580 MB plus Ubuntu packages**, including QEMU, Ubuntu, 7-Zip tools and the Linux CLI. Allow several GB on disk. Standalone workers share one VM with 2 virtual CPUs, 2 GiB RAM and a growing 16 GiB disk. Software emulation can be slow. The ARM64 worker is experimental and needs Windows 11 with x64 emulation.
+
+Each turn copies Git-visible files from the task checkout into a temporary Git repository in the VM. The app mounts no host folders. The transfer supports up to 40,000 regular files, 128 MiB for the checkout and archive, and 32 MiB for the return patch. Links, submodules and conflicting paths can prevent transfer. Review the resulting changes before applying them.
+
+Separate keyrings and checkouts do not isolate untrusted code. Workers sharing a Linux user can access one another's files. WSL can expose Windows drives. Protect your data folder, which includes task history and the Standalone VM. [Setup, privacy and limits](https://github.com/nickthelegend/agyswarm/blob/v0.4.0/README.md#private-workers-without-docker)
+
+## Upgrading
+
+Finish active work and choose **System check → Quit AgySwarm**. Closing the browser tab leaves the server running. Run the new Setup in the same location or extract the new portable ZIP to a fresh folder. All Windows editions use a single installation and data folder. Existing workers keep their original environment and history. Add a new worker to change environments.
+
+[Full guide](https://github.com/nickthelegend/agyswarm/blob/v0.4.0/README.md) · [Report an issue](https://github.com/nickthelegend/agyswarm/issues)

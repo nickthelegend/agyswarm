@@ -71,7 +71,10 @@ async function mockLogin(page, engine, mode) {
       refresh(profile)
       return route.fulfill({ json: { mode, waiting: false, checked: true } })
     }
-    const url = waiting && (mode === 'manual' || profile.runner === 'private') ? googleLink : undefined
+    const url =
+      waiting && (mode === 'manual' || ['private', 'standalone'].includes(profile.runner))
+        ? googleLink
+        : undefined
     return route.fulfill({ json: { waiting, mode: waiting ? mode : undefined, url } })
   })
   await page.route('**/api/cancel-login', (route) => {
@@ -153,6 +156,11 @@ async function visit(width, data, scenario) {
   }
   try {
     if (!data.demo) await mockDocker(page, engine)
+    if (data.edition)
+      await page.route('**/api/state', async (route) => {
+        const response = await route.fetch()
+        await route.fulfill({ response, json: { ...(await response.json()), edition: data.edition } })
+      })
     await page.goto(app.url)
     await scenario({ page, button, capture, engine })
     assert.equal(new URL(page.url()).hash, '')
@@ -165,6 +173,79 @@ async function visit(width, data, scenario) {
   }
 }
 try {
+  for (const [edition, name, runner] of [
+    ['standalone', 'Standalone', 'standalone'],
+    ['wsl', 'WSL', 'private'],
+    ['docker', 'Docker', 'docker'],
+  ]) {
+    await visit(
+      edition === 'standalone' ? 390 : 1440,
+      { ...emptyState(), desktop: true, edition },
+      async ({ page, button, engine, capture }) => {
+        await page.getByTestId('edition').waitFor()
+        assert.equal(await page.getByTestId('edition').innerText(), name + ' edition')
+        await page.getByLabel('Or enter its full path').fill(repo)
+        await button('Open').click()
+        await page.getByLabel('Worker name').fill('Lyra')
+        const radio = page.getByRole('radio', { name: new RegExp('^' + name) })
+        assert.equal(await radio.isChecked(), edition !== 'standalone')
+        await radio.check()
+        await capture('edition-' + edition)
+        await button('Show other options').click()
+        assert.equal(await page.getByRole('radio').count(), 4)
+        if (edition === 'docker') return
+        let provisioned = false
+        await page.route('**/api/private-status', (route) =>
+          route.fulfill({ json: { platform: 'win32', ready: provisioned } }),
+        )
+        let release
+        const pending = new Promise((resolve) => {
+          release = resolve
+        })
+        await page.route('**/api/private-progress', (route) =>
+          route.fulfill({ json: { stage: 'Downloading Ubuntu · 82 MB of 245 MB' } }),
+        )
+        await page.route('**/api/private-setup', async (route) => {
+          if (edition === 'standalone') await pending
+          assert.deepEqual(route.request().postDataJSON(), {
+            id: engine.state.profiles[0].id,
+            confirmed: true,
+          })
+          provisioned = true
+          return route.fulfill({ json: { platform: 'win32', ready: true } })
+        })
+        await mockLogin(page, engine, 'browser')
+        await button('Add worker account').click()
+        await button('Set up').waitFor()
+        assert.equal(engine.state.profiles[0].runner, runner)
+        const info = await page.locator('body').innerText()
+        if (edition === 'standalone') assert.match(info, /QEMU and Ubuntu/)
+        else assert.match(info, /WSL with a distribution/)
+        await capture('setup-' + edition)
+        await button('Set up').click()
+        if (edition === 'standalone') {
+          try {
+            await page.getByText('Downloading Ubuntu', { exact: true }).waitFor()
+            await capture('standalone-installing')
+          } finally {
+            release()
+          }
+        }
+        const remember = page.getByTestId('remember')
+        assert.ok(await remember.isChecked())
+        if (edition === 'wsl') await remember.uncheck()
+        await capture('login-' + edition)
+        const request = page.waitForRequest('**/api/login')
+        await button('Sign in with Google').click()
+        assert.deepEqual((await request).postDataJSON(), {
+          id: engine.state.profiles[0].id,
+          remember: edition === 'standalone',
+        })
+        await button('Copy Google link').waitFor()
+        await button('Cancel sign-in').click()
+      },
+    )
+  }
   for (const width of [390, 1440]) {
     await visit(width, { ...emptyState(), desktop: true }, async ({ page, button, capture, engine }) => {
       let provisioned = false

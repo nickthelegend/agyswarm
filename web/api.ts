@@ -163,7 +163,7 @@ export async function call<T>(action: string, body: object = {}): Promise<T> {
   }
   const data: unknown = await response.json().catch(() => null)
   if (action === 'quit' && response.ok) end()
-  else await sync(true)
+  else if (action !== 'private-progress') await sync(true)
   if (!response.ok) {
     const message = data && typeof data === 'object' && 'error' in data ? data.error : undefined
     throw new Error(typeof message === 'string' && message ? message : 'That didn’t work. Try again.')
