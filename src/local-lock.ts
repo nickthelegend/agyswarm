@@ -35,16 +35,19 @@ export function localLockExists(home: string): boolean {
 }
 
 // Fixed script, no path, key or ciphertext in arguments or environment. The
-// binary pipe carries an operation byte, 32-byte profile binding and payload.
+// binary pipe carries an operation byte, 32-byte profile binding, little-endian length and payload.
+// Read exactly one frame. A Windows pipe may stay open after the last write.
 const script = String.raw`
 $ErrorActionPreference = 'Stop'
 try {
-  Add-Type -AssemblyName System.Security
+  [void][System.Reflection.Assembly]::Load('System.Security, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a')
   $reader = [System.IO.BinaryReader]::new([Console]::OpenStandardInput())
   $operation = $reader.ReadByte()
   $binding = $reader.ReadBytes(32)
-  $payload = $reader.ReadBytes(16385)
-  if ($binding.Length -ne 32 -or $payload.Length -gt 16384) { throw 'Invalid input' }
+  $length = $reader.ReadUInt32()
+  if ($binding.Length -ne 32 -or $length -gt 16384) { throw 'Invalid input' }
+  $payload = $reader.ReadBytes([int]$length)
+  if ($payload.Length -ne $length) { throw 'Invalid input' }
   $scope = [Security.Cryptography.DataProtectionScope]::CurrentUser
   if ($operation -eq 1 -and $payload.Length -eq 32) {
     $result = [Security.Cryptography.ProtectedData]::Protect($payload, $binding, $scope)
@@ -73,7 +76,7 @@ async function dpapi(protect: boolean, entropy: Buffer, input: Buffer) {
     {
       cwd: system,
       windowsHide: true,
-      timeout: 15000,
+      timeout: 45000,
       env: { SystemRoot: root, WINDIR: root, PATH: system, PSModulePath: join(ps, 'Modules') },
       stdio: ['pipe', 'pipe', 'ignore'],
     },
@@ -95,6 +98,9 @@ async function dpapi(protect: boolean, entropy: Buffer, input: Buffer) {
   const closed = new Promise<number | null>((done) => child.once('close', done))
   child.stdin.write(Buffer.from([protect ? 1 : 2]))
   child.stdin.write(entropy)
+  const size = Buffer.alloc(4)
+  size.writeUInt32LE(input.length)
+  child.stdin.write(size)
   child.stdin.end(input)
   if ((await closed) !== 0 || failed || (protect ? used <= 32 : used !== 32)) {
     output.fill(0)
