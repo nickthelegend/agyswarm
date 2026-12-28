@@ -2,11 +2,12 @@ import type { Worktree } from './worktrees.js'
 
 export type Edition = 'standalone' | 'wsl' | 'docker'
 export type Profile = {
+  windowsUser?: string
   remembered?: boolean
   paused?: boolean
   id: string
   name: string
-  runner: 'native' | 'private' | 'standalone' | 'docker'
+  runner: 'windows' | 'native' | 'private' | 'standalone' | 'docker'
   model: string
   models: string[]
   plan: string

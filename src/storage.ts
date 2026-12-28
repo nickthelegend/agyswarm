@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, unlinkSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { userPattern } from './windows.js'
 import type { State } from './model.js'
 export const dataDir = resolve(process.env.AGYSWARM_HOME || join(homedir(), '.agyswarm'))
 export const profileDir = (root: string, id: string) => join(root, 'profiles', id)
@@ -22,7 +23,11 @@ export function load(root: string): State {
     state.profiles.some(
       (p) =>
         !p ||
-        !['native', 'private', 'standalone', 'docker'].includes(p.runner) ||
+        (p.windowsUser !== undefined &&
+          (p.runner !== 'windows' ||
+            typeof p.windowsUser !== 'string' ||
+            !userPattern.test(p.windowsUser))) ||
+        !['native', 'windows', 'private', 'standalone', 'docker'].includes(p.runner) ||
         !/^[a-f0-9]{16}$/.test(p.id),
     ) ||
     state.profiles.filter((p) => p.runner === 'native').length > 1 ||

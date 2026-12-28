@@ -52,7 +52,7 @@ async function main() {
   if (positionals[0] === 'login') {
     const p = load(root).profiles.find((p) => p.id === positionals[1])
     if (!p) throw new Error('Unknown session. Create a session in the app first.')
-    if (p.runner === 'private' || p.runner === 'standalone')
+    if (p.runner === 'windows' || p.runner === 'private' || p.runner === 'standalone')
       throw new Error('Open this private worker in AgySwarm to sign in.')
     const home = profileDir(root, p.id),
       release = lock(home, 'agent')

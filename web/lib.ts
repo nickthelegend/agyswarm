@@ -30,6 +30,7 @@ export const isReady = (profile: Profile) =>
 /** Where a worker runs, in the words used when it was added. */
 export const runnerLabel: Record<Profile['runner'], string> = {
   native: 'This computer',
+  windows: 'Windows profile',
   private: 'Separate Google account',
   standalone: 'Standalone VM',
   docker: 'Docker',

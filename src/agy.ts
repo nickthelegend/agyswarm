@@ -9,6 +9,7 @@ import { promisify, stripVTControlCharacters } from 'node:util'
 import { cancelDocker, dockerCommand } from './docker.js'
 import { isIsolated } from './model.js'
 import { bundleCommand, guestFlags } from './bundle-vm.js'
+import { windowsCommand } from './windows.js'
 import { stageGuest } from './guest-worktree.js'
 import { privateCommand, cancelPrivate, jobId } from './private.js'
 import type { Profile, Usage as TokenUsage } from './model.js'
@@ -123,6 +124,7 @@ export function profileEnv(home: string): NodeJS.ProcessEnv {
 }
 
 export function command(home: string, runner: Runner, cwd?: string, interactive = false, id?: string) {
+  if (runner === 'windows') return windowsCommand(home, agyBin(), cwd)
   if (isIsolated(runner)) return privateCommand(home, cwd, id)
   if (runner !== 'native' && runner !== 'docker') throw new Error('Unsupported worker type.')
   if (runner === 'docker') return { ...dockerCommand(home, cwd, interactive), cwd: home }
@@ -169,7 +171,7 @@ async function report(home: string, runner: Runner, flags: string[]): Promise<st
 }
 
 // The CLI alone queries or clears the account inside its current isolated environment.
-export async function privateSignedIn(home: string, runner: 'private' | 'standalone') {
+export async function privateSignedIn(home: string, runner: 'private' | 'standalone' | 'windows') {
   try {
     await report(home, runner, ['login', '--status'])
     return true
@@ -177,11 +179,12 @@ export async function privateSignedIn(home: string, runner: 'private' | 'standal
     return false
   }
 }
-export async function signOutPrivate(home: string, runner: 'private' | 'standalone') {
+export async function signOutPrivate(home: string, runner: 'private' | 'standalone' | 'windows') {
   await report(home, runner, ['logout'])
 }
 export async function login(home: string, runner: Runner = 'native'): Promise<number> {
-  if (isIsolated(runner)) throw new Error('Use AgySwarm to sign in to a private worker.')
+  if (runner === 'windows' || isIsolated(runner))
+    throw new Error('Use AgySwarm to sign in to a private worker.')
   const { bin, args, ...options } = command(home, runner, undefined, true)
   if (runner === 'docker') args.push('login', '--no-browser')
   else if (/^\s*login\s/m.test(await report(home, runner, ['--help']))) args.push('login')
@@ -419,9 +422,21 @@ async function interrupt(child: ChildProcess, home: string, runner: Runner, id: 
 }
 
 export async function runAgy(options: AgyOptions): Promise<void> {
-  if (options.runner !== 'standalone') return executeTurn(options)
+  if (options.runner !== 'standalone' && options.runner !== 'windows') return executeTurn(options)
   options.signal.throwIfAborted()
-  const stage = await stageGuest(bundleCommand, options.home, options.cwd)
+  const stage =
+    options.runner === 'windows'
+      ? await stageGuest(
+          (action, [id, ...rest]) => {
+            const cmd = windowsCommand(options.home, agyBin(), id, action)
+            cmd.args.push(...rest)
+            return cmd
+          },
+          options.home,
+          options.cwd,
+          true,
+        )
+      : await stageGuest(bundleCommand, options.home, options.cwd)
   try {
     await executeTurn({ ...options, cwd: stage.cwd, conversationId: undefined })
   } finally {
@@ -447,7 +462,7 @@ async function executeTurn(options: AgyOptions): Promise<void> {
   const id = jobId()
   const { bin, args, ...spawnOptions } = command(home, runner, cwd, false, id)
   const prefix = args.length
-  if (isIsolated(runner)) args.push('--no-server')
+  if (runner === 'windows' || isIsolated(runner)) args.push('--no-server')
   args.push(
     '--input-format',
     'stream-json',

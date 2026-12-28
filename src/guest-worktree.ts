@@ -286,6 +286,7 @@ export async function stageGuest(
   exec: ExecGuest,
   home: string,
   cwd: string,
+  windowsWorker = false,
 ): Promise<{ cwd: string; finish: () => Promise<void> }> {
   const original = await checkout(home, cwd).catch(() => {
     throw new Error(invalid)
@@ -302,7 +303,10 @@ exec /usr/bin/env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C.UTF-8 \
   /bin/bash --noprofile --norc -p -c "$(declare -f guestTurn)"$'\n''guestTurn "$@"' agyswarm "$@"
 `
     return run(
-      exec(command, [id, ...argv]),
+      exec(
+        windowsWorker ? (script === unpack ? 'unpack' : script === changes ? 'changes' : 'cleanup') : command,
+        [id, ...argv],
+      ),
       path.dirname(dir),
       message,
       script === changes ? patchLimit : 64 * 1024,
@@ -310,12 +314,15 @@ exec /usr/bin/env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C.UTF-8 \
     )
   }
   const { archive, files } = await pack(dir)
-  const stagingError = 'Could not prepare the Standalone checkout. Check guest disk space, tar and Git.'
+  const stagingError = windowsWorker
+    ? 'Could not prepare the Windows checkout. Install Git for Windows for all users and check disk space.'
+    : 'Could not prepare the Standalone checkout. Check guest disk space, tar and Git.'
   const output = await guest(unpack, [], stagingError, archive)
   const [work, baseline, ...extra] = output.toString().trimEnd().split('\n')
   if (
-    !work.startsWith('/') ||
-    !work.endsWith('/.agyswarm-turn-' + id + '/work') ||
+    (windowsWorker
+      ? work !== id
+      : !work.startsWith('/') || !work.endsWith('/.agyswarm-turn-' + id + '/work')) ||
     /[\x00-\x1f]/.test(work) ||
     !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(baseline) ||
     extra.length

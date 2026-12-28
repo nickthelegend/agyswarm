@@ -6,6 +6,7 @@ import { once } from 'node:events'
 import { mkdir } from 'node:fs/promises'
 import type { Readable } from 'node:stream'
 import { stripVTControlCharacters } from 'node:util'
+import { windowsCommand } from './windows.js'
 import { agyBin, profileEnv, type Runner } from './agy.js'
 import { browserTunnel } from './bundle-vm.js'
 import { cancelPrivate, privateCommand, jobId } from './private.js'
@@ -157,10 +158,13 @@ export async function privateLogin(
   signal: AbortSignal,
   onUrl: (url: string) => void,
   standalone = false,
+  windowsWorker = false,
 ) {
   signal.throwIfAborted()
   const id = jobId()
-  const { bin, args, ...options } = privateCommand(home, undefined, id)
+  const { bin, args, ...options } = windowsWorker
+    ? windowsCommand(home, agyBin())
+    : privateCommand(home, undefined, id)
   const child = spawn(bin, [...args, 'login'], {
     ...options,
     windowsHide: true,
@@ -173,7 +177,13 @@ export async function privateLogin(
   let stopping: Promise<void> | undefined
   let force: NodeJS.Timeout | undefined
   function stop() {
-    stopping ??= cancelPrivate(home, id)
+    stopping ??= (
+      windowsWorker
+        ? Promise.resolve().then(() => {
+            child.kill()
+          })
+        : cancelPrivate(home, id)
+    )
       .catch(() => {})
       .finally(() => {
         if (child.exitCode === null && child.signalCode === null) {
@@ -187,7 +197,7 @@ export async function privateLogin(
     () => {
       if (!notified) stop()
     },
-    standalone ? 120000 : 45000,
+    standalone ? 120000 : windowsWorker ? 60000 : 30000,
   )
   for (const stream of [child.stdout, child.stderr]) {
     let tail = ''
@@ -237,7 +247,9 @@ export async function privateLogin(
       throw new Error(
         notified
           ? 'Google sign-in did not finish. Use a browser on this computer and allow localhost forwarding.'
-          : 'Antigravity did not provide a browser link. Check the Linux worker setup and try again.',
+          : windowsWorker
+            ? 'Antigravity did not provide a browser link. Check the Windows worker and try again.'
+            : 'Antigravity did not provide a browser link. Check the Linux worker setup and try again.',
       )
   } finally {
     closeTunnel?.()

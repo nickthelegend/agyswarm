@@ -1,3 +1,4 @@
+import { manageAccount, requireWindowsHelper, userPattern } from './windows.js'
 import { healthCheck, installCli, managedPath, nativeStatus } from './runtime.js'
 import { fileContext, searchFiles } from './context.js'
 import { LoginLinks } from './links.js'
@@ -116,7 +117,7 @@ export class Engine {
         (p) => p.runner === 'native' && Number.isFinite(p.checkedAt) && (p.checkedAt ?? 0) > 0,
       )
       if (this.nativeAtStartup) clearSession(this.nativeAtStartup)
-      for (const p of state.profiles) if (isIsolated(p.runner)) clearSession(p)
+      for (const p of state.profiles) if (isIsolated(p.runner) || p.runner === 'windows') clearSession(p)
       // Never replay a billed turn after a daemon restart.
       for (const t of state.tasks)
         if (t.status === 'running') {
@@ -216,7 +217,10 @@ export class Engine {
     }
     if (isIsolated(p.runner) && !hasPrivate(this.home(p)))
       clearSession(p, 'Private session ended. Sign in again.')
-    else p.checkedAt = Date.now()
+    else {
+      p.checkedAt = Date.now()
+      if (p.runner === 'windows' && !p.error) p.remembered = true
+    }
   }
 
   // Only the installed app calls this after startup. Never trust a saved
@@ -242,7 +246,9 @@ export class Engine {
       !this.links.status(native.id).waiting
         ? restore(native)
         : undefined
-    const saved = this.state.profiles.filter((p) => isIsolated(p.runner) && p.remembered === true)
+    const saved = this.state.profiles.filter(
+      (p) => (isIsolated(p.runner) || (p.runner === 'windows' && p.windowsUser)) && p.remembered === true,
+    )
     const next = async () => {
       while (!this.closing && saved.length) {
         const p = saved.shift()!
@@ -270,7 +276,21 @@ export class Engine {
     const done = (async () => {
       try {
         this.persist()
-        if (isIsolated(p.runner)) {
+        if (p.runner === 'windows') {
+          if (!p.windowsUser) throw Error('Set up this Windows profile first.')
+          if (mode !== 'restore' && !(await privateSignedIn(home, 'windows'))) {
+            await privateLogin(
+              home,
+              controller.signal,
+              (url) => {
+                status.url = url
+              },
+              false,
+              true,
+            )
+            delete status.url
+          }
+        } else if (isIsolated(p.runner)) {
           await startPrivate(
             home,
             controller.signal,
@@ -301,7 +321,9 @@ export class Engine {
         // Finish even if the user closes the inspector or reloads the tab.
         await this.refreshProfile(p)
         controller.signal.throwIfAborted()
-        if (p.error && (mode === 'restore' || isIsolated(p.runner))) throw new Error(p.error)
+        if (p.error && (mode === 'restore' || isIsolated(p.runner) || p.runner === 'windows'))
+          throw new Error(p.error)
+        if (p.runner === 'windows') p.remembered = true
         if (isIsolated(p.runner)) p.remembered = mode !== 'start' || undefined
         status.checked = true
         status.error = p.error
@@ -373,8 +395,39 @@ export class Engine {
       return {}
     }
     if (name === 'doctor') return healthCheck(s.demo)
+    if (name === 'windows-setup' || name === 'windows-remove') {
+      const p = this.profile(data.id)
+      if (s.demo || p.runner !== 'windows') throw Error('Select a Windows profile outside demo mode.')
+      if (data.confirmed !== true) throw Error('Confirm the Windows account change first.')
+      if (this.busy.has(p.id) || this.working(p.id) || this.busy.has('windows-admin'))
+        throw Error('Wait for the current Windows operation to finish.')
+      const removing = name === 'windows-remove'
+      if (removing) {
+        if (!p.windowsUser) throw Error('This worker has no Windows account.')
+        if (s.tasks.some((t) => t.agent === p.id && t.status === 'queued'))
+          throw Error('Cancel queued work before removing this account.')
+      } else if (p.windowsUser) return { user: p.windowsUser }
+      const home = this.home(p)
+      const release = lock(home, 'agent')
+      this.busy.add('windows-admin')
+      this.busy.add(p.id)
+      try {
+        const user = await manageAccount(home, removing ? 'remove' : 'create')
+        this.browserJobs.delete(p.id)
+        clearSession(p)
+        p.windowsUser = user
+        p.remembered = undefined
+        this.persist()
+        return { user }
+      } finally {
+        release()
+        this.busy.delete('windows-admin')
+        this.busy.delete(p.id)
+      }
+    }
     if (name === 'native-status') {
-      if (this.profile(data.id).runner !== 'native') throw new Error('Choose a native worker.')
+      if (!['native', 'windows'].includes(this.profile(data.id).runner))
+        throw new Error('Choose a native worker.')
       return s.demo ? { platform: process.platform, ready: true, canInstall: false } : nativeStatus(this.root)
     }
     if (name === 'private-progress') {
@@ -470,7 +523,8 @@ export class Engine {
     if (name === 'profile') {
       const p = data.id ? this.profile(data.id) : undefined
       const runner = p?.runner ?? data.runner
-      if (runner !== 'native' && runner !== 'docker' && !isIsolated(runner))
+      if (runner === 'windows' && !s.demo && !p) requireWindowsHelper()
+      if (runner !== 'native' && runner !== 'windows' && runner !== 'docker' && !isIsolated(runner))
         throw new Error('Choose a worker type.')
       if (!p && runner === 'native' && s.profiles.some((a) => a.runner === 'native'))
         throw new Error(
@@ -579,9 +633,16 @@ export class Engine {
         return p
       }
       if (this.working(p.id) || this.busy.has(p.id)) throw new Error('Wait for this agent to finish.')
+      if (p.runner === 'windows' && (!p.windowsUser || !userPattern.test(p.windowsUser)))
+        throw Error('Set up this Windows profile first.')
       if (name === 'login') {
         this.browserJobs.delete(p.id)
         this.links.clear(p.id)
+        if (p.runner === 'windows') {
+          if (data.manual === true || data.terminal === true)
+            throw Error('Windows workers use browser sign-in.')
+          return this.startBrowserLogin(p, 'remember')
+        }
         if (isIsolated(p.runner)) {
           if (data.manual === true || data.terminal === true)
             throw new Error('Private workers use browser sign-in.')
@@ -617,7 +678,10 @@ export class Engine {
       try {
         if (p.runner === 'docker') await requireLinuxEngine(this.host.dockerStatus)
         if (name === 'stop') {
-          if (isIsolated(p.runner)) {
+          if (p.runner === 'windows') {
+            await signOutPrivate(this.home(p), p.runner)
+            p.remembered = undefined
+          } else if (isIsolated(p.runner)) {
             if (p.remembered) {
               if (!hasPrivate(this.home(p))) throw new Error('Reconnect this worker before signing out.')
               await signOutPrivate(this.home(p), p.runner)
@@ -1076,7 +1140,7 @@ export class Engine {
         signal,
         model: turn.model,
         effort: t.effort,
-        conversationId: p.runner === 'standalone' ? undefined : t.conversationId,
+        conversationId: p.runner === 'windows' || p.runner === 'standalone' ? undefined : t.conversationId,
         finalOnly: !!t.workers,
         onEvent: (event) => {
           if (event.type === 'text') {
