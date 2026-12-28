@@ -66,7 +66,7 @@ func handle(args []string) (int, error) {
 	if err != nil {
 		return 1, fmt.Errorf("Could not prepare the Windows worker tools: %w", err)
 	}
-	return runWorker(home, filepath.Join(rt, "node.exe"), rt, append([]string{"worker.mjs"}, args[3:]...))
+	return runWorker(home, filepath.Join(rt, "node.exe"), rt, append([]string{"--preserve-symlinks", "--preserve-symlinks-main", "worker.mjs"}, args[3:]...))
 }
 
 // The only files the other SID needs to read from our profile are executables
