@@ -5,7 +5,7 @@
 1. Install **Windows Standalone** for your processor. Open a trusted Git repository with an initial commit. Workers need [Git for Windows](https://git-scm.com/downloads) 2.38+ installed for all users in its default Program Files location.
 2. Choose **Windows profile**, name your worker and select **Add worker account**. Use **This computer** only if you want to share your existing Windows sign-in with one worker.
 3. If prompted, choose **Install Antigravity CLI**. The app can reuse a compatible CLI or download Google's verified executable once (about 335 MB on x64 or 311 MB on ARM64). Windows profiles use no Linux image.
-4. Confirm profile creation in the app and approve the Windows administrator prompt. This creates a persistent standard local user named `Agy-` followed by 16 random characters. Confirm the executable path before approving. The Windows builds are unsigned.
+4. Choose **Create Windows user** and approve the Windows administrator prompt. This creates a persistent standard local user named `Agy-` followed by 16 random characters. Confirm the executable path before approving. The Windows builds are unsigned.
 5. Choose **Sign in with Google**. Open the sign-in link on this PC and choose the right Google account in your browser. **Copy Google link** lets you use a different browser profile. Keep the link private. Google sends the result directly to the official CLI. Wait for models to appear.
 6. Select **Add account** and repeat for another worker. In Chat, choose both workers to send a parallel request. Each worker can run one turn at a time.
 

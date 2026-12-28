@@ -69,8 +69,11 @@ function need(tool: Tool, profiles: Profile[], edition?: Edition): { required: b
   }
   if ((edition === 'wsl' || edition === 'docker') && !profiles.length)
     return { required: false, why: 'Only needed for a worker on this computer.' }
-  // The first worker uses this computer unless someone chooses otherwise.
-  const required = !profiles.length || profiles.some((profile) => profile.runner === 'native')
+  // The first worker uses this computer unless someone chooses otherwise. Windows workers run
+  // native on this computer too, so they need the CLI just like a native worker.
+  const required =
+    !profiles.length ||
+    profiles.some((profile) => profile.runner === 'native' || profile.runner === 'windows')
   return {
     required,
     why: required ? 'The worker on this computer needs it.' : 'Your workers use their own copy.',
@@ -118,8 +121,14 @@ export function SystemCheck({
 /** The desktop app has no window of its own, so this is how it stops. */
 function Quit({ profiles }: { profiles: Profile[] }) {
   const separate = profiles.filter(isSeparate)
-  const saved = separate.some((profile) => profile.remembered)
-  const ending = separate.some((profile) => !profile.remembered && profile.checkedAt)
+  // A signed-in Windows worker stays signed in through its own Windows user, so it counts as
+  // saved and is never signed out — whether or not isSeparate currently includes windows.
+  const windows = profiles.filter((profile) => profile.runner === 'windows')
+  const saved =
+    separate.some((profile) => profile.remembered) || windows.some((profile) => profile.remembered)
+  const ending = separate.some(
+    (profile) => profile.runner !== 'windows' && !profile.remembered && profile.checkedAt,
+  )
   // Undefined until first used, so focus only returns to the button after a visit.
   const [asking, setAsking] = useState<boolean>()
   const { busy, error, run } = useAction()

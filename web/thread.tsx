@@ -714,6 +714,7 @@ function FullAccess(props: {
   const { profiles, agents, action, onClose, onAllow } = props
   const chosen = profiles.filter((profile) => agents.includes(profile.id))
   const native = chosen.filter((profile) => profile.runner === 'native')
+  const windows = chosen.filter((profile) => profile.runner === 'windows')
   const separate = chosen.filter((profile) => profile.runner === 'private')
   const standalone = chosen.filter((profile) => profile.runner === 'standalone')
   const docker = chosen.filter((profile) => profile.runner === 'docker')
@@ -728,6 +729,15 @@ function FullAccess(props: {
               <ShieldAlert size={17} aria-hidden="true" />
               <span>
                 <b>{list(native)}</b> can run any command on this computer as you.
+              </span>
+            </li>
+          )}
+          {windows.length > 0 && (
+            <li>
+              <ShieldAlert size={17} aria-hidden="true" />
+              <span>
+                <b>{list(windows)}</b> can run any command as its dedicated Windows user, with that user’s
+                permissions. It can read and write any files that user can reach and use the network.
               </span>
             </li>
           )}

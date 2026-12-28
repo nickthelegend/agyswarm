@@ -312,7 +312,7 @@ function TaskDetails({
       ))}
 
       {resumable && !task.message && !task.superseded && (
-        <FollowUp task={task} separate={!!agent && isSeparate(agent)} />
+        <FollowUp task={task} separate={!!agent && isSeparate(agent)} windows={agent?.runner === 'windows'} />
       )}
       {task.message && !task.superseded && <p className="quiet">Continue this conversation in Chat.</p>}
 
@@ -544,7 +544,7 @@ function QueuedEditor(props: {
   )
 }
 
-function FollowUp({ task, separate }: { task: Task; separate: boolean }) {
+function FollowUp({ task, separate, windows }: { task: Task; separate: boolean; windows: boolean }) {
   const [text, setText] = useState('')
   const { busy, error, run } = useAction()
   const [asking, setAsking] = useState(false)
@@ -591,6 +591,8 @@ function FollowUp({ task, separate }: { task: Task; separate: boolean }) {
           <p>
             Allow full access for this turn? The agent won’t ask before acting.
             {separate && ' A separate account isn’t a security sandbox.'}
+            {windows &&
+              ' It runs with its Windows user’s permissions and can read and write that user’s files and use the network.'}
           </p>
           <button type="button" className="button" autoFocus onClick={() => setAsking(false)}>
             Cancel

@@ -104,6 +104,78 @@ function Waking({ id }: { id: string }) {
   )
 }
 
+/**
+ * Polls the one browser sign-in link and drives the waiting UI. The private and
+ * Windows workers both sign in through a browser, so they share this exact loop.
+ */
+export function useLoginLinkPoll(
+  id: string,
+  polling: boolean,
+  on: {
+    setPolling: (value: boolean) => void
+    setUrl: (value: string) => void
+    setOffered: (value: boolean) => void
+    setRestoring: (value: boolean) => void
+    setLinkError: (value: string) => void
+    refresh: () => void
+  },
+) {
+  const { setPolling, setUrl, setOffered, setRestoring, setLinkError, refresh } = on
+  useEffect(() => {
+    if (!polling) return
+    let stopped = false
+    let failures = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let deadline = Date.now() + LINK_LIMIT
+    let wasRestoring = false
+    const stop = (message = '') => {
+      stopped = true
+      setPolling(false)
+      setUrl('')
+      setOffered(false)
+      setRestoring(false)
+      setLinkError(message)
+    }
+    // Giving up here must also end the CLI's own wait, or a retry would meet the old one.
+    const abandon = (message: string) => {
+      stop(message)
+      void call('cancel-login', { id }).catch(() => undefined)
+    }
+    // Each request waits for the last, so a slow server is never flooded.
+    const poll = async () => {
+      try {
+        const link = await call<PrivateLink>('login-link', { id })
+        if (stopped) return
+        failures = 0
+        if (link.error) return stop(link.error)
+        if (!link.waiting) {
+          stop()
+          if (!link.checked) void refresh()
+          return
+        }
+        // Someone who now has to sign in gets the full time to do it.
+        if (wasRestoring && !link.restoring) deadline = Date.now() + LINK_LIMIT
+        wasRestoring = !!link.restoring
+        setRestoring(wasRestoring)
+        if (link.url && !isGoogleLink(link.url)) return abandon('That wasn’t a Google link. Try again.')
+        setUrl(link.url ?? '')
+        if (link.url) setOffered(true)
+      } catch (cause) {
+        if (stopped) return
+        if (++failures >= 3)
+          return stop(cause instanceof Error ? cause.message : 'Couldn’t check on sign-in. Try again.')
+      }
+      if (Date.now() >= deadline) return abandon('Sign-in took too long. Try again.')
+      timer = setTimeout(() => void poll(), LINK_POLL)
+    }
+    void poll()
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+    }
+  }, [polling, id, refresh])
+}
+
 /** A separate Google account: set up once, then sign in through any browser on this computer. */
 export function PrivateConnect({
   profile,
@@ -234,59 +306,7 @@ export function PrivateConnect({
       reset()
     })
 
-  useEffect(() => {
-    if (!polling) return
-    let stopped = false
-    let failures = 0
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let deadline = Date.now() + LINK_LIMIT
-    let wasRestoring = false
-    const stop = (message = '') => {
-      stopped = true
-      setPolling(false)
-      setUrl('')
-      setOffered(false)
-      setRestoring(false)
-      setLinkError(message)
-    }
-    // Giving up here must also end the CLI's own wait, or a retry would meet the old one.
-    const abandon = (message: string) => {
-      stop(message)
-      void call('cancel-login', { id }).catch(() => undefined)
-    }
-    // Each request waits for the last, so a slow server is never flooded.
-    const poll = async () => {
-      try {
-        const link = await call<PrivateLink>('login-link', { id })
-        if (stopped) return
-        failures = 0
-        if (link.error) return stop(link.error)
-        if (!link.waiting) {
-          stop()
-          if (!link.checked) void refresh()
-          return
-        }
-        // Someone who now has to sign in gets the full time to do it.
-        if (wasRestoring && !link.restoring) deadline = Date.now() + LINK_LIMIT
-        wasRestoring = !!link.restoring
-        setRestoring(wasRestoring)
-        if (link.url && !isGoogleLink(link.url)) return abandon('That wasn’t a Google link. Try again.')
-        setUrl(link.url ?? '')
-        if (link.url) setOffered(true)
-      } catch (cause) {
-        if (stopped) return
-        if (++failures >= 3)
-          return stop(cause instanceof Error ? cause.message : 'Couldn’t check on sign-in. Try again.')
-      }
-      if (Date.now() >= deadline) return abandon('Sign-in took too long. Try again.')
-      timer = setTimeout(() => void poll(), LINK_POLL)
-    }
-    void poll()
-    return () => {
-      stopped = true
-      clearTimeout(timer)
-    }
-  }, [polling, id, refresh])
+  useLoginLinkPoll(id, polling, { setPolling, setUrl, setOffered, setRestoring, setLinkError, refresh })
 
   if (demo)
     return (

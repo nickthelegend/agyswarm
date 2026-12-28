@@ -139,6 +139,194 @@ async function addDockerWorker(page, button, engine) {
   return finishLogin
 }
 
+// Keep Windows account management, the CLI and Google fully mocked even on
+// Windows CI. The board still talks to the real loopback server and test repo.
+async function windowsProfiles({ page, button, capture, engine }) {
+  const profiles = engine.state.profiles
+  const calls = []
+  let installed = false
+  let denyCreation = true
+  let waiting
+  let finish = false
+  await page.route('**/api/*', async (route) => {
+    const req = route.request()
+    const name = new URL(req.url()).pathname.split('/').pop()
+    if (['state', 'project', 'inspect'].includes(name)) return route.fallback()
+    const body = req.postDataJSON()
+    const send = (json) => route.fulfill({ json })
+    assert.equal(req.method(), 'POST')
+    if (name === 'profile') {
+      assert.equal(body.runner, 'windows')
+      assert.equal(body.windowsUser, undefined)
+      const worker = { ...body, id: String(profiles.length + 1).padStart(16, '0'), models: [] }
+      profiles.push(worker)
+      return send(worker)
+    }
+    if (name === 'install-cli') {
+      assert.deepEqual(body, { confirmed: true })
+      assert.equal(installed, false)
+      installed = true
+      return send({ installed: true, restart: false })
+    }
+    const worker = profiles.find((item) => item.id === body.id)
+    assert.ok(worker, 'Unknown worker for ' + name)
+    const { id } = worker
+    if (name === 'native-status')
+      return send({ platform: 'win32', ready: installed, canInstall: !installed, sizeMB: 311 })
+    if (name === 'login-link') {
+      if (waiting !== id) return send({ waiting: false })
+      if (!finish) return send({ waiting: true, mode: 'browser', url: googleLink })
+      waiting = undefined
+      finish = false
+      Object.assign(worker, { checkedAt: Date.now(), remembered: true, models: ['test-model'] })
+      return send({ mode: 'browser', waiting: false, checked: true })
+    }
+    if (name === 'refresh') return send(worker)
+    calls.push([name, worker.name])
+    if (name === 'windows-setup') {
+      assert.deepEqual(body, { id, confirmed: true })
+      assert.ok(installed && !worker.windowsUser)
+      if (denyCreation) {
+        denyCreation = false
+        return route.fulfill({ status: 400, json: { error: 'Administrator declined the request.' } })
+      }
+      worker.windowsUser = 'Agy-' + id
+      return send({ user: worker.windowsUser })
+    }
+    assert.ok(worker.windowsUser)
+    if (name === 'windows-remove') {
+      assert.deepEqual(body, { id, confirmed: true })
+      delete worker.windowsUser
+      return send({})
+    }
+    assert.deepEqual(body, { id })
+    if (name === 'login') {
+      assert.equal(waiting, undefined)
+      waiting = id
+      return send({ mode: 'browser' })
+    }
+    if (name === 'cancel-login') {
+      assert.equal(waiting, id)
+      waiting = undefined
+      return send({})
+    }
+    if (name === 'stop') {
+      assert.ok(worker.checkedAt)
+      delete worker.checkedAt
+      delete worker.remembered
+      worker.models = []
+      return send(worker)
+    }
+    throw new Error('Unexpected Windows profile call ' + name)
+  })
+  await page.getByLabel('Or enter its full path').fill(repo)
+  await button('Open').click()
+  const windows = page.getByRole('radio', { name: /^Windows profile/ })
+  const create = button('Create Windows user')
+  const login = button('Sign in with Google')
+  const link = page.getByRole('link', { name: 'Open Google sign-in' })
+  for (const name of ['Tara', 'Robin']) {
+    const first = name === 'Tara'
+    if (!first) await button('Add account').first().click()
+    await page.getByLabel('Worker name').fill(name)
+    assert.equal(await windows.isChecked(), !first)
+    assert.equal(await page.getByRole('radio', { name: /^Standalone VM/ }).count(), 0)
+    if (first) await windows.check()
+    await capture(first ? 'windows-profile-choice' : 'windows-profile-add')
+    await button('Add worker account').click()
+    if (first) {
+      const install = button('Install Antigravity CLI')
+      await install.waitFor()
+      assert.equal(installed, false)
+      assert.deepEqual(calls, [])
+      assert.match(await page.locator('body').innerText(), /311 MB/)
+      await install.click()
+    }
+    await create.waitFor()
+    const panel = page.locator(first ? '.setup' : '.inspector')
+    const text = await panel.innerText()
+    assert.match(text, new RegExp(name))
+    assert.match(text, /standard/i)
+    assert.match(text, /administrator approval \(UAC\)/i)
+    assert.doesNotMatch(text, /PowerShell|terminal|Docker|WSL|Ubuntu/i)
+    assert.equal(profiles.at(-1).windowsUser, undefined)
+    await capture(first ? 'windows-profile-setup' : 'windows-profile-second')
+    if (first) {
+      assert.deepEqual(calls, [])
+      await create.click()
+      await page.getByText('Administrator declined the request.').waitFor()
+      assert.equal(profiles[0].windowsUser, undefined)
+    }
+    await create.click()
+    await login.waitFor()
+    assert.ok(profiles.at(-1).windowsUser)
+    assert.match(await panel.innerText(), new RegExp(profiles.at(-1).windowsUser))
+    assert.equal(await page.getByTestId('remember').count(), 0)
+    await login.click()
+    await link.waitFor()
+    if (first) {
+      await capture('windows-profile-link')
+      await page.reload()
+      await button('Copy Google link').waitFor()
+      await button('Cancel sign-in').click()
+      await login.click()
+      await link.waitFor()
+    }
+    assert.equal(await link.getAttribute('href'), googleLink)
+    assert.doesNotMatch(await panel.innerText(), /terminal|paste|PowerShell/i)
+    finish = true
+    if (first) await button('Open board').click()
+    else await button('Sign out').waitFor()
+  }
+  assert.notEqual(profiles[0].windowsUser, profiles[1].windowsUser)
+  const original = structuredClone(profiles[0])
+  await capture('windows-profile-active')
+  const remove = button('Remove Windows user')
+  await remove.click()
+  assert.match(await page.locator('.inspector .confirm').innerText(), /Sign out first/)
+  await button('Keep user').click()
+  await button('Sign out').click()
+  await button('Sign out').click()
+  await login.waitFor()
+  assert.ok(!profiles[1].checkedAt && profiles[1].windowsUser)
+  await remove.click()
+  await button('Keep user').click()
+  assert.ok(profiles[1].windowsUser)
+  await remove.click()
+  const warning = await page.locator('.inspector .confirm').innerText()
+  assert.match(warning, /Robin/)
+  assert.match(warning, new RegExp(profiles[1].windowsUser))
+  assert.match(warning, /files/i)
+  assert.match(warning, /doesn.t revoke Google tokens/i)
+  await capture('windows-profile-remove')
+  await remove.click()
+  await create.waitFor()
+  assert.equal(profiles[1].windowsUser, undefined)
+  assert.deepEqual(profiles[0], original)
+  await button('Close details').click()
+  await button('Chat').click()
+  await button('Access: Plan').click()
+  await button(/^Full access/).click()
+  await page.getByLabel('Message', { exact: true }).fill('Check the project')
+  await button('Send message').click()
+  const consent = page.getByRole('dialog', { name: 'Allow full access?' })
+  await consent.waitFor()
+  assert.match(await consent.innerText(), /Tara.*Windows user/i)
+  await button('Cancel').click()
+  assert.equal(engine.state.tasks.length, 0)
+  assert.deepEqual(calls, [
+    ['windows-setup', 'Tara'],
+    ['windows-setup', 'Tara'],
+    ['login', 'Tara'],
+    ['cancel-login', 'Tara'],
+    ['login', 'Tara'],
+    ['windows-setup', 'Robin'],
+    ['login', 'Robin'],
+    ['stop', 'Robin'],
+    ['windows-remove', 'Robin'],
+  ])
+}
+
 async function visit(width, data, scenario) {
   const engine = new Engine(join(tmp, 'settings'), data, fixture)
   const app = await serve(engine, 0, data.desktop ? () => {} : undefined)
@@ -157,6 +345,11 @@ async function visit(width, data, scenario) {
   try {
     if (!data.demo) {
       await mockDocker(page, engine)
+      // No UI test may launch a real Windows administrator prompt.
+      await page.route('**/api/windows-*', (route) => {
+        errors.push('Unexpected Windows management call')
+        return route.fulfill({ status: 400, json: { error: 'Windows management disabled in tests.' } })
+      })
       // Never run an installed CLI on the computer running browser tests.
       await page.route('**/api/native-status', (route) =>
         route.fulfill({ json: { ready: true, canInstall: false, platform: 'win32' } }),
@@ -180,6 +373,7 @@ async function visit(width, data, scenario) {
 }
 try {
   for (const width of [390, 1440]) {
+    await visit(width, { ...emptyState(), desktop: true, edition: 'standalone' }, windowsProfiles)
     await visit(
       width,
       { ...emptyState(), desktop: true, edition: 'standalone' },
@@ -245,12 +439,14 @@ try {
         await page.getByLabel('Or enter its full path').fill(repo)
         await button('Open').click()
         await page.getByLabel('Worker name').fill('Lyra')
+        await page.getByRole('radio', { name: /^Windows profile/ }).waitFor()
+        if (edition === 'standalone') await button('Show other options').click()
         const radio = page.getByRole('radio', { name: new RegExp('^' + name) })
         assert.equal(await radio.isChecked(), edition !== 'standalone')
         await radio.check()
         await capture('edition-' + edition)
-        await button('Show other options').click()
-        assert.equal(await page.getByRole('radio').count(), 4)
+        if (edition !== 'standalone') await button('Show other options').click()
+        assert.equal(await page.getByRole('radio').count(), 5)
         if (edition === 'docker') return
         let provisioned = false
         await page.route('**/api/private-status', (route) =>
@@ -331,6 +527,7 @@ try {
       await button('Open').click()
       await page.getByLabel('Worker name').fill('Aurora')
       await page.getByRole('radio', { name: /^Separate Google account/ }).check()
+      assert.equal(await page.getByRole('radio', { name: /^Windows profile/ }).count(), 0)
       await capture('private-choice')
       await button('Add worker account').click()
       await button('Set up').waitFor()
