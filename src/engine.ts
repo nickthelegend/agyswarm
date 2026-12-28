@@ -1,4 +1,4 @@
-import { healthCheck, installCli, managedPath } from './runtime.js'
+import { healthCheck, installCli, managedPath, nativeStatus } from './runtime.js'
 import { fileContext, searchFiles } from './context.js'
 import { LoginLinks } from './links.js'
 import { browserLogin, privateLogin } from './signin.js'
@@ -81,6 +81,7 @@ export class Engine {
   private busy = new Set<string>()
   private reviewed = new Map<string, string>()
   private closing = false
+  private nativeAtStartup?: Profile
   private timer?: NodeJS.Timeout
   private saveLater() {
     this.timer ??= setTimeout(() => {
@@ -109,7 +110,12 @@ export class Engine {
         timer.unref()
       }
     } else {
-      // Private keyrings end with this process. Disk state cannot attest to an active sign-in.
+      // A saved check is a reason to query the native CLI once. Clear its
+      // old result before the dashboard or task scheduler can observe it.
+      this.nativeAtStartup = state.profiles.find(
+        (p) => p.runner === 'native' && Number.isFinite(p.checkedAt) && (p.checkedAt ?? 0) > 0,
+      )
+      if (this.nativeAtStartup) clearSession(this.nativeAtStartup)
       for (const p of state.profiles) if (isIsolated(p.runner)) clearSession(p)
       // Never replay a billed turn after a daemon restart.
       for (const t of state.tasks)
@@ -216,21 +222,35 @@ export class Engine {
   // Only the installed app calls this after startup. Never trust a saved
   // readiness timestamp, start a new OAuth request, or unpause the queue.
   async restoreSignIns() {
-    if (this.state.demo) return
+    if (this.state.demo || this.closing) return
+    const restore = async (p: Profile) => {
+      try {
+        this.startBrowserLogin(p, 'restore')
+        await this.browserJobs.get(p.id)?.done
+      } catch {
+        clearSession(p, 'Could not restore this worker. Open its account and retry.')
+      }
+    }
+    const native = this.nativeAtStartup
+    this.nativeAtStartup = undefined
+    // A manual refresh or sign-in since construction takes priority.
+    const nativeCheck =
+      native &&
+      !native.checkedAt &&
+      !this.busy.has(native.id) &&
+      !this.browserJobs.has(native.id) &&
+      !this.links.status(native.id).waiting
+        ? restore(native)
+        : undefined
     const saved = this.state.profiles.filter((p) => isIsolated(p.runner) && p.remembered === true)
     const next = async () => {
       while (!this.closing && saved.length) {
         const p = saved.shift()!
         if (this.busy.has(p.id) || hasPrivate(this.home(p)) || !p.remembered) continue
-        try {
-          this.startBrowserLogin(p, 'restore')
-          await this.browserJobs.get(p.id)?.done
-        } catch {
-          clearSession(p, 'Could not restore this worker. Open its account and retry.')
-        }
+        await restore(p)
       }
     }
-    await Promise.all([next(), next()])
+    await Promise.all([nativeCheck, next(), next()])
   }
 
   private startBrowserLogin(p: Profile, mode: 'start' | 'remember' | 'restore' = 'start') {
@@ -276,15 +296,13 @@ export class Engine {
             )
           }
           delete status.url
-        } else await browserLogin(home, controller.signal)
+        } else if (mode !== 'restore') await browserLogin(home, controller.signal)
         controller.signal.throwIfAborted()
         // Finish even if the user closes the inspector or reloads the tab.
         await this.refreshProfile(p)
         controller.signal.throwIfAborted()
-        if (isIsolated(p.runner)) {
-          if (p.error) throw new Error(p.error)
-          p.remembered = mode !== 'start' || undefined
-        }
+        if (p.error && (mode === 'restore' || isIsolated(p.runner))) throw new Error(p.error)
+        if (isIsolated(p.runner)) p.remembered = mode !== 'start' || undefined
         status.checked = true
         status.error = p.error
       } catch (error) {
@@ -355,6 +373,10 @@ export class Engine {
       return {}
     }
     if (name === 'doctor') return healthCheck(s.demo)
+    if (name === 'native-status') {
+      if (this.profile(data.id).runner !== 'native') throw new Error('Choose a native worker.')
+      return s.demo ? { platform: process.platform, ready: true, canInstall: false } : nativeStatus(this.root)
+    }
     if (name === 'private-progress') {
       const p = this.profile(data.id)
       if (p.runner !== 'standalone' || s.demo) return {}

@@ -1,0 +1,26 @@
+name: Verify native Windows setup
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: x64, host: windows-latest}
+          - {arch: arm64, host: windows-11-arm}
+    runs-on: ${{ matrix.host }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          architecture: ${{ matrix.arch }}
+      - run: npm ci
+      - run: npx tsc
+      - run: node scripts/native-check.mjs

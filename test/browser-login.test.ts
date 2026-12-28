@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { Engine } from '../src/engine.js'
-import { emptyState, profileDir } from '../src/storage.js'
+import { emptyState, load, profileDir } from '../src/storage.js'
 import type { Profile } from '../src/model.js'
 
 // Exercise the real subprocess lifecycle without logging in or launching a browser.
@@ -24,15 +24,20 @@ case "$*" in
           echo '  usage    Show quota' ;;
   login) echo 'https://accounts.google.com/never-save-this' >&2; ${behavior} ;;
   'login --status') test -f "$HOME/signed" ;;
-  models) echo 'gemini-sample  Sample' ;;
-  usage*) exit 1 ;;
+  models) test -f "$HOME/empty-models" || echo 'gemini-sample  Sample' ;;
+  usage*) test -f "$HOME/quota" && cat "$HOME/quota" ;;
   *) exit 7 ;;
 esac
 `,
     { mode: 0o700 },
   )
   process.env.AGYSWARM_AGY_BIN = bin
-  const app = new Engine(root, emptyState())
+  let app = new Engine(root, emptyState())
+  const restart = async () => {
+    await app.close()
+    app = new Engine(root, load(root), async () => assert.fail('Unexpected model turn on restart'))
+    return app
+  }
   t.after(async () => {
     await app.close()
     if (previous === undefined) delete process.env.AGYSWARM_AGY_BIN
@@ -52,7 +57,7 @@ esac
     assert.doesNotMatch(readFileSync(join(root, 'state.json'), 'utf8'), /never-save-this/)
     return status()
   }
-  return { app, id, home, p, status, calls, finish }
+  return { app, id, home, p, status, calls, finish, root, restart }
 }
 
 test(
@@ -103,3 +108,102 @@ test(
     assert.equal(calls(), '--help\n')
   },
 )
+
+test(
+  'restart clears native readiness before reporting a silent check and keeps work paused',
+  posix,
+  async (t) => {
+    const { p, root, home, id, restart, calls, status, app } = await fixture(t, 'exit 81')
+    Object.assign(p, { checkedAt: 1, models: ['old'], quota: 'stale', paused: true })
+    mkdirSync(home, { recursive: true })
+    writeFileSync(join(home, 'signed'), '')
+    writeFileSync(join(home, 'quota'), 'Fresh quota')
+    app.state.tasks.push({
+      agent: id,
+      id: 'pending',
+      title: 'Do not start',
+      project: 'project',
+      mode: 'plan',
+      effort: '',
+      createdAt: 1,
+      status: 'queued',
+      dependsOn: [],
+      turns: [{ text: '', prompt: 'Do not send', model: '' }],
+    })
+    const reopened = await restart()
+    const worker = reopened.state.profiles[0]
+    assert.ok(!worker.checkedAt && !worker.models.length && !worker.quota)
+    assert.ok(!load(root).profiles[0].checkedAt)
+    assert.equal(calls(), '')
+    const checking = reopened.restoreSignIns()
+    assert.deepEqual(await status(), { mode: 'browser', restoring: true, waiting: true })
+    await assert.rejects(reopened.action('login', { id }), /finish/)
+    await Promise.all([checking, reopened.restoreSignIns()])
+    await reopened.restoreSignIns()
+    assert.equal(calls(), '--help\nlogin --status\nmodels\n--help\nusage\n')
+    assert.deepEqual(worker.models, ['gemini-sample'])
+    assert.equal(worker.quota, 'Fresh quota')
+    assert.ok(worker.checkedAt && worker.checkedAt > 1 && !worker.error)
+    assert.ok(worker.paused && reopened.state.paused)
+    assert.equal(reopened.state.tasks[0].status, 'queued')
+    assert.ok((await status()).checked)
+    assert.ok(!existsSync(join(home, 'agent.lock')))
+    assert.equal(load(root).profiles[0].checkedAt, worker.checkedAt)
+  },
+)
+
+for (const signedIn of [false, true]) {
+  test(
+    'native restart rejects ' +
+      (signedIn ? 'an empty model catalog' : 'an expired sign-in') +
+      ' without OAuth',
+    posix,
+    async (t) => {
+      const { p, root, home, restart, calls, status } = await fixture(t, 'exit 82')
+      Object.assign(p, { checkedAt: 1, models: ['old'], quota: 'stale', quotaError: 'old error' })
+      if (signedIn) {
+        mkdirSync(home, { recursive: true })
+        writeFileSync(join(home, 'signed'), '')
+        writeFileSync(join(home, 'empty-models'), '')
+      }
+      const reopened = await restart()
+      await reopened.restoreSignIns()
+      const result = await status()
+      assert.ok(!result.waiting && !result.checked)
+      assert.match(result.error!, signedIn ? /No models/ : /Sign in to Google/)
+      assert.equal(calls(), '--help\nlogin --status\n' + (signedIn ? 'models\n' : ''))
+      const saved = load(root).profiles[0]
+      assert.ok(!saved.checkedAt && !saved.models.length && !saved.quota && !saved.quotaError)
+      assert.equal(saved.error, result.error)
+      assert.ok(!existsSync(join(home, 'agent.lock')))
+    },
+  )
+}
+
+test('startup skips never-checked native workers and leaves unrelated Docker accounts alone', async (t) => {
+  const { app, restart, calls, status, root } = await fixture(t, 'exit 83')
+  const other = (await app.action('profile', { runner: 'docker', name: 'Unrelated' })) as Profile
+  Object.assign(other, { checkedAt: 1, models: ['cached'] })
+  const reopened = await restart()
+  await reopened.restoreSignIns()
+  assert.deepEqual(await status(), { waiting: false })
+  assert.equal(calls(), '')
+  assert.equal(reopened.state.profiles[1].checkedAt, 1)
+  assert.deepEqual(reopened.state.profiles[1].models, ['cached'])
+  assert.ok(!existsSync(profileDir(root, other.id)))
+})
+
+test('a busy native worker stays offline and keeps the other process’s lock during restart', async (t) => {
+  const { p, home, restart, calls, status } = await fixture(t, 'exit 84')
+  Object.assign(p, { checkedAt: 1, models: ['old'], quota: 'stale' })
+  mkdirSync(home, { recursive: true })
+  const lock = join(home, 'agent.lock')
+  writeFileSync(lock, String(process.pid))
+  const reopened = await restart()
+  await reopened.restoreSignIns()
+  const worker = reopened.state.profiles[0]
+  assert.ok(!worker.checkedAt && !worker.quota && !worker.models.length && worker.error)
+  assert.deepEqual(await status(), { waiting: false })
+  assert.equal(calls(), '')
+  assert.equal(readFileSync(lock, 'utf8'), String(process.pid))
+})

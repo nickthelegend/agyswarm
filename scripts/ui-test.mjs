@@ -155,7 +155,13 @@ async function visit(width, data, scenario) {
     if (shots) await page.screenshot({ path: join(shots, name + '-' + width + '.png') })
   }
   try {
-    if (!data.demo) await mockDocker(page, engine)
+    if (!data.demo) {
+      await mockDocker(page, engine)
+      // Never run an installed CLI on the computer running browser tests.
+      await page.route('**/api/native-status', (route) =>
+        route.fulfill({ json: { ready: true, canInstall: false, platform: 'win32' } }),
+      )
+    }
     if (data.edition)
       await page.route('**/api/state', async (route) => {
         const response = await route.fetch()
@@ -173,6 +179,58 @@ async function visit(width, data, scenario) {
   }
 }
 try {
+  for (const width of [390, 1440]) {
+    await visit(
+      width,
+      { ...emptyState(), desktop: true, edition: 'standalone' },
+      async ({ page, button, capture, engine }) => {
+        const unexpected = []
+        page.on('request', (req) => {
+          if (/\/api\/(?:private-|start-docker|docker-status)/.test(req.url())) unexpected.push(req.url())
+        })
+        let installs = 0
+        let restoring = false
+        await mockLogin(page, engine, 'browser')
+        await page.route('**/api/native-status', (route) =>
+          route.fulfill({
+            json: { platform: 'win32', canInstall: !installs, ready: !!installs, sizeMB: 335 },
+          }),
+        )
+        await page.route('**/api/install-cli', (route) => {
+          assert.deepEqual(route.request().postDataJSON(), { confirmed: true })
+          installs++
+          return route.fulfill({ json: { installed: true, restart: false } })
+        })
+        await page.getByLabel('Or enter its full path').fill(repo)
+        await button('Open').click()
+        await page.getByLabel('Worker name').fill('Native')
+        assert.ok(await page.getByRole('radio', { name: /^This computer/ }).isChecked())
+        await capture('windows-native-choice')
+        await button('Add worker account').click()
+        const install = button('Install Antigravity CLI')
+        await install.waitFor()
+        assert.equal(installs, 0)
+        await capture('windows-native-setup')
+        await install.click()
+        await button('Sign in with Google').click()
+        await button('Cancel sign-in').click()
+        assert.equal(installs, 1)
+        assert.equal(engine.state.profiles[0].runner, 'native')
+        await page.route('**/api/login-link', (route) =>
+          route.fulfill({ json: { mode: 'browser', waiting: restoring, restoring, checked: true } }),
+        )
+        restoring = true
+        await page.reload()
+        await page.getByText('Checking saved sign-in', { exact: true }).waitFor()
+        assert.equal(await page.getByText('Waiting for Google', { exact: true }).count(), 0)
+        await capture('windows-native-restore')
+        restoring = false
+        await button('Sign in with Google').waitFor()
+        assert.equal(installs, 1)
+        assert.deepEqual(unexpected, [])
+      },
+    )
+  }
   for (const [edition, name, runner] of [
     ['standalone', 'Standalone', 'standalone'],
     ['wsl', 'WSL', 'private'],

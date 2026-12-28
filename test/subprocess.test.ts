@@ -40,7 +40,7 @@ switch (args.join(' ')) {
     console.log('fixture-medium   Fixture Medium\nfixture-high     Fixture High')
     break
   case 'usage':
-    console.log('Fixture group 67% remaining')
+    console.log(fs.existsSync(path.join(__dirname,'finish')) ? 'Fixture group 63% remaining' : 'Fixture group 67% remaining')
     break
   default: {
     const input = JSON.parse(fs.readFileSync(0, 'utf8'))
@@ -225,10 +225,14 @@ test(
     )
 
     await withServer(env, data, [], async (api) => {
-      const state = await api<State>('state')
+      // The board must fetch a new quota instead of displaying the previous launch's snapshot.
+      const state = await poll(async () => {
+        const fresh = await api<State>('state')
+        return fresh.profiles[0].checkedAt ? fresh : undefined
+      }, 'native worker verification after restart')
       assert.equal(state.projects[0].id, project)
       assert.equal(state.profiles[0].id, profileId)
-      assert.equal(state.profiles[0].quota, 'Fixture group 67% remaining')
+      assert.equal(state.profiles[0].quota, 'Fixture group 63% remaining')
       assert.equal(state.tasks.length, 1)
       assert.equal(state.tasks[0].commit, commit)
       assert.equal(state.tasks[0].turns[0].usage?.total, 25)

@@ -21,11 +21,23 @@ type Installed = { installed: true; restart: boolean }
 /* An install outlives the dialog, so closing and reopening it never starts a second one. */
 let installing: Promise<Installed> | undefined
 let restartPending = false
+const watchers = new Set<() => void>()
 
-function install(): Promise<Installed> {
+/** Read by the sign-in panel, which can open while an install runs or awaits a restart. */
+export const installState = () => ({ running: !!installing, restart: restartPending })
+/** Calls back after any successful install, wherever it was started. */
+export function onInstalled(watcher: () => void) {
+  watchers.add(watcher)
+  return () => {
+    watchers.delete(watcher)
+  }
+}
+
+export function install(): Promise<Installed> {
   installing ??= call<Installed>('install-cli', { confirmed: true })
     .then((result) => {
       restartPending = result.restart
+      for (const watcher of watchers) watcher()
       return result
     })
     .finally(() => {
@@ -34,7 +46,7 @@ function install(): Promise<Installed> {
   return installing
 }
 
-const RESTART = 'Installed. Close AgySwarm in your terminal, then open it again.'
+export const RESTART = 'Installed. Close AgySwarm in your terminal, then open it again.'
 const RESTART_DESKTOP = 'Installed. Quit AgySwarm below, then open it again.'
 
 const fallback: Record<Tool['id'], string> = {

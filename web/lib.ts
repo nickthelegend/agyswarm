@@ -31,7 +31,7 @@ export const isReady = (profile: Profile) =>
 export const runnerLabel: Record<Profile['runner'], string> = {
   native: 'This computer',
   private: 'Separate Google account',
-  standalone: 'Standalone',
+  standalone: 'Standalone VM',
   docker: 'Docker',
 }
 

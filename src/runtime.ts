@@ -100,6 +100,48 @@ const runProbe: Probe = async (bin, args) => {
   const { stdout, stderr } = await exec(bin, args, { windowsHide: true, timeout: 9000, maxBuffer: 65536 })
   return (stdout || stderr).trim()
 }
+// A native sign-in screen should never probe Docker, wake WSL or start a
+// guest. Read CLI capabilities without requesting account or model data.
+export async function nativeStatus(
+  root: string,
+  probe: Probe = runProbe,
+  resolveAgy = agyBin,
+  platform = process.platform,
+  arch = process.arch,
+): Promise<{
+  platform: NodeJS.Platform
+  ready: boolean
+  canInstall: boolean
+  sizeMB?: number
+  error?: string
+}> {
+  const sizeMB =
+    platform === 'win32' ? (arch === 'x64' ? 335 : arch === 'arm64' ? 311 : undefined) : undefined
+  const canInstall = Boolean(sizeMB && !process.env.AGYSWARM_AGY_BIN && !existsSync(managedPath(root)))
+  const unavailable = {
+    platform,
+    ready: false,
+    canInstall,
+    sizeMB,
+    error: canInstall
+      ? 'Install Antigravity CLI to sign in on this PC.'
+      : 'Check your Antigravity CLI installation in System check.',
+  }
+  try {
+    const help = await probe(resolveAgy(), ['--help'])
+    if (
+      !/^\s*login\s/m.test(help) ||
+      !help.includes('--input-format') ||
+      !help.includes('--output-format') ||
+      !help.includes('stream-json')
+    )
+      return { ...unavailable, error: 'Update Antigravity CLI for browser sign-in and streaming chat.' }
+    return { platform, ready: true, canInstall: false }
+  } catch {
+    return unavailable
+  }
+}
+
 export async function healthCheck(demo = false, probe: Probe = runProbe, resolveAgy = agyBin) {
   const checks: Check[] = [
     {

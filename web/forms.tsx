@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   Box,
+  Download,
   FolderOpen,
   Globe,
   LogIn,
@@ -12,9 +13,10 @@ import {
   UserRound,
 } from 'lucide-react'
 import type { Edition, Profile, Project } from '../src/model.js'
-import { call, useAction } from './api.js'
+import { call, useAction, useSwarm } from './api.js'
 import { BrowserLink, LINK_LIMIT, LINK_POLL, isGoogleLink } from './browser-link.js'
 import { DockerReady } from './docker-ready.js'
+import { RESTART, install, installState, onInstalled } from './health.js'
 import { isReady, isSeparate } from './lib.js'
 import { PrivateConnect } from './private-connect.js'
 import { CopyLine, ModelField, Problem, Spinner } from './ui.js'
@@ -80,12 +82,15 @@ const windowsChoices = [
   {
     runner: 'standalone',
     icon: Server,
-    name: 'Standalone',
-    about: 'Separate account. No VM app to install.',
+    name: 'Standalone VM',
+    about: 'Separate account in a managed Ubuntu VM. About 580 MB, plus packages.',
   },
   { runner: 'private', icon: SquareTerminal, name: 'WSL', about: 'Separate account. Needs WSL with Ubuntu.' },
   { runner: 'docker', icon: Box, name: 'Docker', about: 'Separate account. Needs Docker Desktop.' },
 ] as const
+
+/* The check that follows adding a native worker. An install waits for it, so its older answer never lands last. */
+let firstCheck: Promise<unknown> = Promise.resolve()
 
 export function AccountForm(props: {
   profiles: Profile[]
@@ -124,8 +129,10 @@ export function AccountForm(props: {
     })
     onDone(saved)
     // This computer may already be signed in, so look before asking.
-    if (!profile && !demo && runner === 'native')
-      await call('refresh', { id: saved.id }).catch(() => undefined)
+    if (!profile && !demo && runner === 'native') {
+      firstCheck = call('refresh', { id: saved.id }).catch(() => undefined)
+      await firstCheck
+    }
   }
 
   const windowsChoice = (choice: (typeof windowsChoices)[number], focus = false) => (
@@ -168,7 +175,13 @@ export function AccountForm(props: {
             <Monitor size={18} aria-hidden="true" />
             <span>
               <b>This computer</b>
-              <small>{hasNative ? 'Already added' : 'Uses your current sign-in'}</small>
+              <small>
+                {hasNative
+                  ? 'Already added'
+                  : lead
+                    ? 'Runs directly in Windows. No VM.'
+                    : 'Uses your current sign-in'}
+              </small>
             </span>
           </label>
           {lead ? (
@@ -220,6 +233,11 @@ export function AccountForm(props: {
             <p className="quiet choice-wide">
               Accounts stay apart, but this isn’t a security sandbox. You’ll sign in again after AgySwarm
               quits.
+            </p>
+          )}
+          {lead && runner === 'native' && (
+            <p className="quiet choice-wide">
+              Reuses the one Google sign-in saved for this Windows user, and checks it when AgySwarm restarts.
             </p>
           )}
           {lead && (runner === 'private' || runner === 'standalone') && (
@@ -283,7 +301,17 @@ export function AccountForm(props: {
 
 /** Where the person finishes signing in: this browser, a terminal, or a copied link. */
 type LoginMode = 'browser' | 'terminal' | 'manual'
-type LoginLink = { checked?: boolean; waiting: boolean; url?: string; error?: string; mode?: LoginMode }
+/** `restoring` means a saved sign-in is being checked, so there is nothing to finish in a browser. */
+type LoginLink = {
+  checked?: boolean
+  waiting: boolean
+  restoring?: boolean
+  url?: string
+  error?: string
+  mode?: LoginMode
+}
+/** `ready` means the CLI on this computer can be used, not that anyone is signed in. */
+type NativeStatus = { platform: string; ready: boolean; canInstall: boolean; sizeMB?: number; error?: string }
 
 type ConnectProps = { profile: Profile; demo: boolean; onLocal?: () => void }
 
@@ -297,7 +325,9 @@ function CliConnect({ profile, demo, onLocal }: ConnectProps) {
   const [dockerReady, setDockerReady] = useState(false)
   const [mode, setMode] = useState<LoginMode>()
   const [polling, setPolling] = useState(false)
-  const [finished, setFinished] = useState(false)
+  const [restoring, setRestoring] = useState(false)
+  // 'quiet' follows an automatic step, so "not signed in yet" isn't reported as a failure.
+  const [finished, setFinished] = useState<false | 'login' | 'quiet'>(false)
   const [failed, setFailed] = useState<LoginMode>()
   const [tried, setTried] = useState(false)
   const [url, setUrl] = useState('')
@@ -308,10 +338,17 @@ function CliConnect({ profile, demo, onLocal }: ConnectProps) {
   const ready = isReady(profile)
   const native = profile.runner === 'native'
   const windows = /windows/i.test(navigator.userAgent)
+  const { state } = useSwarm()
+  const needsCli = native && !demo && !ready && (windows || !!state?.edition)
+  const [status, setStatus] = useState<NativeStatus>()
+  const [installed, setInstalled] = useState(false)
+  // Separate, so a slow setup check never blocks signing in.
+  const { busy: preparing, error: setupError, run: prepare } = useAction()
 
   const reset = useCallback(() => {
     attempt.current++
     setPolling(false)
+    setRestoring(false)
     setFinished(false)
     setFailed(undefined)
     setUrl('')
@@ -319,7 +356,7 @@ function CliConnect({ profile, demo, onLocal }: ConnectProps) {
     setMode(undefined)
   }, [])
   const check = useCallback(
-    () =>
+    (quiet = false) =>
       run('refresh', async () => {
         const checked = await call<Profile>('refresh', { id }).catch((cause) => {
           setDockerReady(false)
@@ -328,10 +365,23 @@ function CliConnect({ profile, demo, onLocal }: ConnectProps) {
         if (isReady(checked)) {
           reset()
           setTried(false)
-        } else setLinkError(checked.error || 'Sign-in isn’t finished yet. Try again.')
+        } else setLinkError(checked.error || (quiet ? '' : 'Sign-in isn’t finished yet. Try again.'))
       }),
     [run, id, reset],
   )
+  // Without an answer the usual controls stay, so a failed look never blocks signing in.
+  const inspect = useCallback(async () => {
+    const next = await call<NativeStatus>('native-status', { id }).catch(() => undefined)
+    setStatus(next ?? undefined)
+    return next?.ready
+  }, [id])
+  const begin = useCallback(() => prepare('install', install), [prepare])
+  const retry = () =>
+    void prepare('status', async () => {
+      if (!(await inspect())) return
+      reset()
+      setFinished('quiet')
+    })
   const login = (next: LoginMode) =>
     void run(next, async () => {
       reset()
@@ -362,6 +412,24 @@ function CliConnect({ profile, demo, onLocal }: ConnectProps) {
       }
     })
 
+  useEffect(() => {
+    if (!needsCli) return
+    void (installState().running ? begin() : prepare('status', inspect))
+    return onInstalled(() => setInstalled(true))
+  }, [needsCli, begin, prepare, inspect])
+
+  // The CLI is new, so look again and pick up a sign-in Windows already has.
+  useEffect(() => {
+    if (!installed || preparing || busy || polling) return
+    void prepare('install', async () => {
+      setInstalled(false)
+      await firstCheck
+      if ((await inspect()) === false) return
+      reset()
+      setFinished('quiet')
+    })
+  }, [installed, preparing, busy, polling, prepare, inspect, reset])
+
   // Pick up a sign-in that was already waiting, unless a newer one starts first.
   useEffect(() => {
     if (demo) return
@@ -370,7 +438,8 @@ function CliConnect({ profile, demo, onLocal }: ConnectProps) {
     call<LoginLink>('login-link', { id })
       .then((link) => {
         if (stopped || attempt.current !== seen || !link.waiting) return
-        setTried(true)
+        setTried(!link.restoring)
+        setRestoring(!!link.restoring)
         setMode(link.mode ?? 'manual')
         setPolling(true)
       })
@@ -389,10 +458,12 @@ function CliConnect({ profile, demo, onLocal }: ConnectProps) {
     const stop = (message = '') => {
       stopped = true
       setPolling(false)
+      setRestoring(false)
       setUrl('')
       setLinkError(message)
       if (message) {
-        setFailed(mode)
+        // Nobody pressed a sign-in button for an automatic check, so skip the advice about it.
+        if (!restoring) setFailed(mode)
         setDockerReady(false)
       }
     }
@@ -405,10 +476,12 @@ function CliConnect({ profile, demo, onLocal }: ConnectProps) {
         if (link.error) return stop(link.error)
         if (!link.waiting) {
           stop()
-          if (!link.checked) setFinished(true)
+          if (!link.checked) setFinished(restoring ? 'quiet' : 'login')
           return
         }
         if (link.mode) setMode(link.mode)
+        // A change restarts this wait, so someone who now has to sign in gets the full time.
+        setRestoring(!!link.restoring)
         if ((link.mode ?? mode) === 'manual') {
           if (link.url && !isGoogleLink(link.url))
             return stop('That wasn’t a Google link. Check the terminal.')
@@ -432,13 +505,13 @@ function CliConnect({ profile, demo, onLocal }: ConnectProps) {
       stopped = true
       clearTimeout(timer)
     }
-  }, [polling, id, mode])
+  }, [polling, id, mode, restoring])
 
   // A check already in progress may predate the sign-in, so wait and look again.
   useEffect(() => {
     if (!finished || busy) return
     setFinished(false)
-    void check()
+    void check(finished === 'quiet')
   }, [finished, busy, check])
 
   if (demo)
@@ -478,6 +551,77 @@ function CliConnect({ profile, demo, onLocal }: ConnectProps) {
     </>
   )
 
+  const installing = preparing === 'install' || installed
+  const missing = needsCli && status?.ready === false ? status : undefined
+  const restart = !!missing && !installing && installState().restart
+  if (needsCli && !waiting && (installing || restart || missing?.canInstall))
+    return (
+      <div className="connect">
+        <div className="browser-link" data-testid="native-setup">
+          {restart ? (
+            <p role="status">
+              {state?.desktop ? 'Installed. Quit AgySwarm from System check, then open it again.' : RESTART}
+            </p>
+          ) : (
+            <>
+              <p>
+                <b className="setup-title">This worker needs Google’s Antigravity CLI</b>
+              </p>
+              {!installing && missing?.error && <p className="quiet">{missing.error}</p>}
+              <Problem>{setupError}</Problem>
+            </>
+          )}
+          <div className="actions">
+            {!restart && (
+              <button
+                type="button"
+                className="button primary"
+                data-testid="native-install"
+                aria-describedby={id + '-size'}
+                disabled={!!preparing || installing}
+                onClick={() => void begin()}
+              >
+                {installing ? <Spinner /> : <Download size={16} aria-hidden="true" />}
+                {installing ? 'Installing' : 'Install Antigravity CLI'}
+              </button>
+            )}
+            {!installing && (
+              <button
+                type="button"
+                className="button"
+                data-testid="native-retry"
+                disabled={!!preparing}
+                onClick={retry}
+              >
+                {preparing === 'status' ? <Spinner /> : <RefreshCw size={16} aria-hidden="true" />}
+                Retry
+              </button>
+            )}
+          </div>
+          {!restart && (
+            <p className="quiet" id={id + '-size'}>
+              {status?.sizeMB
+                ? `About ${Math.ceil(status.sizeMB)} MB from Google.`
+                : 'Downloads from Google.'}{' '}
+              No VM.
+            </p>
+          )}
+          <p className="sr" role="status">
+            {installing ? 'Installing Antigravity CLI' : ''}
+          </p>
+          {!restart && !installing && (
+            <TerminalHelp label="Use the terminal">
+              <CopyLine text="agyswarm install-cli" label="install command" />
+              <p>With the portable download, run this in its folder:</p>
+              <CopyLine text={'.\\Launch.cmd install-cli'} label="portable install command" />
+              <p>Then restart AgySwarm.</p>
+            </TerminalHelp>
+          )}
+        </div>
+      </div>
+    )
+  const cliProblem = missing && (missing.error || 'Antigravity CLI isn’t ready. Open System check for help.')
+
   return (
     <div className="connect">
       {!native && !ready && !polling && (
@@ -516,10 +660,24 @@ function CliConnect({ profile, demo, onLocal }: ConnectProps) {
             {busy === 'refresh' ? <Spinner /> : <RefreshCw size={16} aria-hidden="true" />}
             {ready ? 'Refresh' : 'Check sign-in'}
           </button>
+          {missing && !waiting && (
+            <button
+              type="button"
+              className="button"
+              data-testid="native-retry"
+              disabled={!!busy || !!preparing}
+              onClick={retry}
+            >
+              {preparing === 'status' ? <Spinner /> : <RefreshCw size={16} aria-hidden="true" />}
+              Retry
+            </button>
+          )}
         </div>
       )}
 
-      <Problem>{error || linkError || (busy || polling ? '' : profile.error)}</Problem>
+      <Problem>
+        {error || linkError || (busy || polling || finished ? '' : cliProblem || profile.error)}
+      </Problem>
 
       {waiting && (
         <div className="browser-link">
@@ -527,9 +685,11 @@ function CliConnect({ profile, demo, onLocal }: ConnectProps) {
             <>
               <p className="link-wait" role="status">
                 <Spinner />
-                Waiting for Google
+                {native && restoring ? 'Checking saved sign-in' : 'Waiting for Google'}
               </p>
-              <p className="quiet">Finish in your browser. No window? Cancel and use another browser.</p>
+              {!(native && restoring) && (
+                <p className="quiet">Finish in your browser. No window? Cancel and use another browser.</p>
+              )}
             </>
           ) : mode === 'terminal' ? (
             <p className="link-wait" role="status">

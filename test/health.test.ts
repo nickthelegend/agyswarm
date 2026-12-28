@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { healthCheck, managedPath } from '../src/runtime.js'
+import { healthCheck, managedPath, nativeStatus } from '../src/runtime.js'
 import { Engine } from '../src/engine.js'
 import { emptyState, load } from '../src/storage.js'
 import { sampleState } from '../src/demo.js'
@@ -88,4 +88,51 @@ test('chat rename is project scoped and durable without changing history or the 
   await app.close()
   assert.deepEqual(load(root).threads, [{ id, project: 'one', title: 'Updated' }])
   assert.deepEqual(load(root).messages, state.messages)
+})
+
+test('native setup only checks CLI capabilities and never starts a guest or an OAuth flow', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'agy setup '))
+  const before = process.env.AGYSWARM_AGY_BIN
+  delete process.env.AGYSWARM_AGY_BIN
+  t.after(() => {
+    if (before !== undefined) process.env.AGYSWARM_AGY_BIN = before
+    else delete process.env.AGYSWARM_AGY_BIN
+    rmSync(root, { recursive: true, force: true })
+  })
+  const missing = () => {
+    throw new Error('sensitive details')
+  }
+  const first = await nativeStatus(root, async () => assert.fail(), missing, 'win32', 'x64')
+  assert.ok(!first.ready && first.canInstall)
+  assert.equal(first.sizeMB, 335)
+  assert.doesNotMatch(JSON.stringify(first), /sensitive/)
+  const calls: string[] = []
+  const ready = await nativeStatus(
+    root,
+    async (bin, args) => {
+      calls.push([bin, ...args].join(' '))
+      return ' login    Google\n--input-format stream-json --output-format'
+    },
+    () => 'agy',
+    'win32',
+    'x64',
+  )
+  assert.deepEqual(calls, ['agy --help'])
+  assert.deepEqual(ready, { platform: 'win32', ready: true, canInstall: false })
+  const older = await nativeStatus(
+    root,
+    async () => '--input-format stream-json --output-format',
+    () => 'agy',
+    'win32',
+    'arm64',
+  )
+  assert.ok(!older.ready && older.canInstall && older.sizeMB === 311)
+  process.env.AGYSWARM_AGY_BIN = join(root, 'managed-elsewhere')
+  const pinned = await nativeStatus(root, async () => assert.fail(), missing, 'win32', 'arm64')
+  assert.ok(!pinned.ready && !pinned.canInstall)
+  const app = new Engine(root, emptyState())
+  const p = (await app.action('profile', { runner: 'standalone', name: 'VM' })) as { id: string }
+  await assert.rejects(app.action('native-status', { id: p.id }), /native worker/)
+  await app.close()
+  assert.equal(existsSync(managedPath(root)), false)
 })
