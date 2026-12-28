@@ -8,7 +8,7 @@ import { setTimeout as pause } from 'node:timers/promises'
 import { Engine } from '../dist/src/engine.js'
 import { load, emptyState, profileDir } from '../dist/src/storage.js'
 import { createClone } from '../dist/src/worktrees.js'
-import { command, runAgy } from '../dist/src/agy.js'
+import { command, listModels, runAgy } from '../dist/src/agy.js'
 import { installCli, managedPath } from '../dist/src/runtime.js'
 if (
   process.platform !== 'win32' ||
@@ -123,7 +123,8 @@ try {
   delete process.env.AGYSWARM_AGY_BIN
   await installCli(root)
   process.env.AGYSWARM_AGY_BIN = managedPath(root)
-  assert.ok(report(ids[0], '--help').includes('stream-json'))
+  // The real CLI writes help to stderr. Exercise AgySwarm's own probe.
+  await assert.rejects(listModels(profileDir(root, ids[0]), 'windows'), /Sign in to Google/)
   await action('login', ids[0])
   await waitFor(ids[0], 'link')
   console.log('Official CLI produced a browser sign-in URL. Canceled before Google authentication.')
