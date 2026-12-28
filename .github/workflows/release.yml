@@ -105,10 +105,17 @@ jobs:
           name: desktop-win-${{ matrix.arch }}
           path: release
       - run: node scripts/verify-portable.mjs
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: packaging/windows/profiles/go.mod
+          cache: false
+      - name: Compile disposable profile test CLI
+        working-directory: packaging/windows/profiles
+        run: go build -trimpath -o ../../../release/fixture.exe ./testdata/fixture_windows.go
       - name: Install, launch, upgrade and remove each Windows edition
         shell: pwsh
         run: |
-          ./packaging/windows/smoke.ps1 -Arch '${{ matrix.arch }}' -Edition standalone
+          ./packaging/windows/smoke.ps1 -Arch '${{ matrix.arch }}' -Edition standalone -CheckProfiles
           ./packaging/windows/smoke.ps1 -Arch '${{ matrix.arch }}' -Edition wsl -CheckUpgrade
           ./packaging/windows/smoke.ps1 -Arch '${{ matrix.arch }}' -Edition docker
   source:

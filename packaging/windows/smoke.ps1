@@ -1,9 +1,10 @@
-# Run in a clean x64 or ARM64 Windows CI user account. No browser or sign-in is started.
+# Run in a clean x64 or ARM64 Windows CI user account. Profile checks use ephemeral hosted runners only.
 param(
     [string] $Installer,
     [ValidateSet('standalone', 'wsl', 'docker')]
     [string] $Edition = 'standalone',
     [switch] $CheckUpgrade,
+    [switch] $CheckProfiles,
     [ValidateSet('x64', 'arm64')]
     [string] $Arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
 )
@@ -104,6 +105,27 @@ try {
                 $server.WaitForExit()
                 $server.Dispose()
             }
+        }
+    }
+    if ($CheckProfiles) {
+        if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') {
+            throw 'Profile checks only run on disposable GitHub-hosted Windows runners.'
+        }
+        # Use the app, runtime and worker helper from the installed package.
+        $checks = Join-Path $install 'scripts'
+        $fixture = Join-Path $install 'runtime/fixture.exe'
+        New-Item -ItemType Directory $checks | Out-Null
+        try {
+            Copy-Item (Join-Path $root 'scripts/profiles-check.mjs') $checks
+            Copy-Item (Join-Path $root 'release/fixture.exe') $fixture
+            Push-Location $install
+            try {
+                & (Join-Path $install 'runtime/node.exe') (Join-Path $checks 'profiles-check.mjs')
+                if ($LASTEXITCODE -ne 0) { throw 'Installed Windows profile checks failed.' }
+            } finally { Pop-Location }
+        } finally {
+            Remove-Item -LiteralPath (Join-Path $checks 'profiles-check.mjs'), $fixture -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $checks
         }
     }
     Set-Content -LiteralPath $sentinel -Value 'keep' -NoNewline

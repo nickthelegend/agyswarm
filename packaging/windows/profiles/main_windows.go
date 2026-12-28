@@ -40,8 +40,12 @@ func handle(args []string) (int, error) {
 		return 1, errors.New("Select a local worker folder.")
 	}
 	if args[0] == "remove" && len(args) == 2 {
+		_, sid, _, _ := loadAccount(home)
 		if err := removeAccount(home); err != nil {
 			return 1, err
+		}
+		if sid != "" {
+			cleanTools(home, sid, "")
 		}
 		return 0, nil
 	}
@@ -86,12 +90,21 @@ func tools(home, sid, cli string) (string, error) {
 	names := []string{"node.exe", "worker.mjs", "agy.exe", "skill-reader.mjs"}
 	digest := sha256.New()
 	fmt.Fprintln(digest, sid)
-	for _, name := range src {
+	for i, name := range src {
 		stat, err := os.Stat(name)
 		if err != nil || !stat.Mode().IsRegular() {
 			return "", errors.New("Reinstall the Windows app and CLI.")
 		}
 		fmt.Fprintln(digest, name, stat.Size(), stat.ModTime().UnixNano())
+		// Portable packages normalize timestamps, including scripts which
+		// can change between releases without changing length.
+		if i == 1 || i == 3 {
+			data, err := os.ReadFile(name)
+			if err != nil {
+				return "", err
+			}
+			digest.Write(data)
+		}
 	}
 	target := filepath.Join(home, "tools-"+hex.EncodeToString(digest.Sum(nil)[:12]))
 	if stat, err := os.Lstat(target); err == nil && stat.IsDir() {
@@ -121,12 +134,53 @@ func tools(home, sid, cli string) (string, error) {
 			return "", err
 		}
 	}
+	if err = os.WriteFile(filepath.Join(temp, "agyswarm-tools.id"), []byte(sid+" "+filepath.Base(target)), 0600); err != nil {
+		return "", err
+	}
 	if err = os.Rename(temp, target); err != nil {
 		if stat, e := os.Lstat(target); e != nil || !stat.IsDir() {
 			return "", err
 		}
 	}
+	cleanTools(home, sid, target)
 	return target, nil
+}
+
+// Remove only our known files in an identified tools cache. Never recursively
+// delete a profile directory or follow a directory junction. An in-use file
+// can be retried after the next release.
+var cacheName = regexp.MustCompile("^tools-[a-f0-9]{24}$")
+
+func cleanTools(home, sid, keep string) {
+	entries, err := os.ReadDir(home)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		folder := filepath.Join(home, entry.Name())
+		if folder == keep || !entry.IsDir() || !cacheName.MatchString(entry.Name()) {
+			continue
+		}
+		marker := filepath.Join(folder, "agyswarm-tools.id")
+		stat, err := os.Lstat(marker)
+		if err != nil || !stat.Mode().IsRegular() || stat.Size() > 160 {
+			continue
+		}
+		b, err := os.ReadFile(marker)
+		if err != nil || string(b) != sid+" "+entry.Name() {
+			continue
+		}
+		complete := true
+		for _, name := range []string{"worker.mjs", "skill-reader.mjs", "agy.exe", "node.exe"} {
+			if err = os.Remove(filepath.Join(folder, name)); err != nil && !os.IsNotExist(err) {
+				complete = false
+			}
+		}
+		if complete {
+			os.Remove(marker)
+			os.Remove(folder)
+		}
+	}
 }
 
 func copyTool(to, from string) error {

@@ -1,9 +1,10 @@
 // Only on hosted, ephemeral Windows runners. Never create test users on a developer's PC.
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { readdirSync, mkdtempSync, readFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
-import { execFileSync } from 'node:child_process'
+import { once } from 'node:events'
+import { execFileSync, spawn } from 'node:child_process'
 import { setTimeout as pause } from 'node:timers/promises'
 import { Engine } from '../dist/src/engine.js'
 import { load, emptyState, profileDir } from '../dist/src/storage.js'
@@ -22,6 +23,66 @@ let app = new Engine(root, emptyState())
 const ids = []
 process.env.AGYSWARM_TEST_HOST = 'not for workers'
 const action = (name, id, extra = {}) => app.action(name, { id, ...extra })
+async function checkFreshDesktop(users) {
+  const server = spawn(
+    process.execPath,
+    [resolve('dist/src/cli.js'), '--desktop', '--no-open', '--home', root],
+    {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    },
+  )
+  let output = ''
+  server.stdout.on('data', (chunk) => {
+    if (output.length < 4096) output += chunk
+  })
+  const closed = once(server, 'close')
+  try {
+    let url
+    for (let i = 0; i < 100; i++) {
+      const match = /http:\/\/127\.0\.0\.1:\d+\/#key=[a-f0-9]{64}/.exec(output)
+      if (match) {
+        url = new URL(match[0])
+        break
+      }
+      if (server.exitCode !== null) break
+      await pause(100)
+    }
+    assert.ok(url, 'Fresh desktop process failed to start')
+    const headers = { Authorization: 'Bearer ' + url.hash.slice(5), 'Content-Type': 'application/json' }
+    let restored = false
+    for (let i = 0; i < 200; i++) {
+      const state = await (
+        await fetch(new URL('/api/state', url), { headers, signal: AbortSignal.timeout(5000) })
+      ).json()
+      if (
+        state.profiles.length === 2 &&
+        state.profiles.every((worker, i) => worker.checkedAt && !worker.error && worker.quota === users[i])
+      ) {
+        restored = true
+        break
+      }
+      await pause(250)
+    }
+    assert.ok(restored, 'Fresh process could not restore both workers.')
+    const quit = await fetch(new URL('/api/quit', url), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ confirmed: true }),
+    })
+    assert.equal(quit.status, 200)
+    const timer = setTimeout(() => server.kill(), 10000)
+    try {
+      assert.equal((await closed)[0], 0)
+    } finally {
+      clearTimeout(timer)
+    }
+    console.log('A new desktop process restored both profiles via the dashboard and quit cleanly.')
+  } finally {
+    if (server.exitCode === null) server.kill()
+  }
+}
+
 async function waitFor(id, mode) {
   for (let i = 0; i < 240; i++) {
     const status = await action('login-link', id)
@@ -77,6 +138,7 @@ try {
   }
   assert.ok(!readFileSync(join(root, 'state.json'), 'utf8').includes('synthetic'))
   await app.close()
+  await checkFreshDesktop(users)
   app = new Engine(root, load(root))
   assert.ok(app.state.profiles.every((p) => !p.checkedAt))
   await app.restoreSignIns()
@@ -135,6 +197,7 @@ try {
     await assert.rejects(action('windows-remove', id), /Confirm/)
     await action('windows-remove', id, { confirmed: true })
     assert.ok(!existsSync(join(profileDir(root, id), 'windows-account.dpapi')))
+    assert.equal(readdirSync(profileDir(root, id)).filter((name) => /^tools-/.test(name)).length, 0)
     console.log('Removed one generated test user and protected account record.')
   }
   await app.close()
