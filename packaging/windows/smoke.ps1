@@ -102,16 +102,35 @@ try {
             if ($server -and $server.Path -eq (Join-Path $install 'runtime\node.exe')) {
                 $server.Kill()
                 $server.WaitForExit()
+                $server.Dispose()
             }
         }
     }
     Set-Content -LiteralPath $sentinel -Value 'keep' -NoNewline
-    Invoke-Setup $uninstall '/S'
-    if ((Test-Path $registry) -or (Test-Path $shortcut) -or (Test-Path $uninstall) -or
-        (Test-Path (Join-Path $install 'AgySwarm.exe')) -or (Test-Path (Join-Path $install 'package.json')) -or
-        (Test-Path (Join-Path $install 'runtime/node.exe')) -or (Test-Path (Join-Path $install 'dist/src/cli.js'))) {
-        throw 'Uninstall left behind installed files, a shortcut or registry metadata.'
+    # Reproduce a short-lived lock after process shutdown. The uninstaller
+    # should wait for the runtime instead of immediately abandoning removal.
+    if ($CheckUpgrade) {
+        $handle = [IO.File]::Open((Join-Path $install 'runtime/node.exe'), 'Open', 'Read', 'Read')
+        try {
+            $removing = Start-Process -FilePath $uninstall -ArgumentList '/S' -PassThru
+            Start-Sleep -Milliseconds 1600
+            if (-not (Test-Path $registry)) { throw 'Uninstalled while the runtime was locked.' }
+        } finally {
+            $handle.Dispose()
+        }
+        if (-not $removing.WaitForExit(15000) -or $removing.ExitCode -ne 0) { throw 'Uninstall failed.' }
+    } else {
+        Invoke-Setup $uninstall '/S'
     }
+    $paths = @($registry, $shortcut, $uninstall, (Join-Path $install 'AgySwarm.exe'),
+        (Join-Path $install 'package.json'), (Join-Path $install 'runtime/node.exe'), (Join-Path $install 'dist/src/cli.js'))
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $left = @($paths | Where-Object {Test-Path -LiteralPath $_})
+        if (-not $left.Count) { break }
+        Start-Sleep -Milliseconds 200
+    } while ($timer.Elapsed.TotalSeconds -lt 5)
+    if ($left.Count) { throw "Uninstall left installed files or registration after 5 seconds: $left" }
     if ((Get-Content -Raw $sentinel) -ne 'keep' -or (Get-Content -Raw $state) -ne 'preserve') {
         throw 'Uninstall changed user data.'
     }

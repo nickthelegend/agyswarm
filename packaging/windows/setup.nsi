@@ -32,11 +32,21 @@ VIAddVersionKey "LegalCopyright" "AgySwarm contributors"
 ; keeps its bundled Node executable mapped. Never stop it during an upgrade.
 !macro RequireClosed
   IfFileExists "$INSTDIR\runtime\node.exe" 0 app_closed
+  ; The process may already have exited while the image is still mapped.
+  ; Retry brief locks without deleting or stopping a running application.
+  StrCpy $2 20
+  probe_runtime:
   System::Call 'kernel32::CreateFileW(w "$INSTDIR\runtime\node.exe", i 0x40000000, i 0, p 0, i 3, i 0x80, p 0) p.r1'
-  IntCmp $1 -1 app_busy
+  IntCmp $1 -1 wait_for_runtime
   System::Call 'kernel32::CloseHandle(p r1)'
   Goto app_closed
+  wait_for_runtime:
+    IntOp $2 $2 - 1
+    IntCmp $2 0 app_busy
+    Sleep 250
+    Goto probe_runtime
   app_busy:
+    SetErrorLevel 1
     MessageBox MB_ICONSTOP|MB_OK "Quit AgySwarm and try again. The bundled runtime is still in use or inaccessible." /SD IDOK
     Abort
   app_closed:
