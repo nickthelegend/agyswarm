@@ -1,6 +1,6 @@
 {
   "name": "agyswarm",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "A local development board for parallel Google Antigravity CLI sessions",
   "type": "module",
   "license": "MIT",

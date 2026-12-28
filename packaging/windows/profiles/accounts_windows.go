@@ -36,7 +36,6 @@ var (
 	acctAdd      = acctSAM.NewProc("NetUserAdd")
 	acctDel      = acctSAM.NewProc("NetUserDel")
 	acctGroup    = acctSAM.NewProc("NetLocalGroupAddMembers")
-	acctLogon    = windows.NewLazySystemDLL("advapi32.dll").NewProc("LogonUserW")
 	acctRunAs    = windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteExW")
 )
 
@@ -74,6 +73,10 @@ func acctSecurity(sddl string) (*windows.SecurityAttributes, error) {
 // transaction. A junction, network path or copied record cannot select a peer.
 func acctOpen(home string) (acctScope, func(), error) {
 	var scope acctScope
+	// A domain controller has no private local SAM. Never modify domain accounts.
+	if windows.RtlGetVersion().ProductType == 2 {
+		return scope, nil, acctDenied
+	}
 	owner, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil || !filepath.IsAbs(home) || len(filepath.VolumeName(home)) != 2 {
 		return scope, nil, acctInvalid
@@ -306,33 +309,21 @@ func (s acctScope) addUsersGroup(id acctIdentity) error {
 	return nil
 }
 
+// Use the same checks as launch, including filtered administrator tokens.
+func (id acctIdentity) authenticate() error {
+	password := windows.StringToUTF16(id.Password)
+	defer clear(password)
+	if launchCheckAccount(windows.StringToUTF16Ptr(id.User), windows.StringToUTF16Ptr("."), &password[0], id.SID) != nil {
+		return acctInvalid
+	}
+	return nil
+}
+
 // Authenticate only an exact managed account. A reused name, an account
 // promoted to administrator, or a changed password must never be deleted.
 func (s acctScope) remove(id acctIdentity) error {
-	if s.verify(id) != nil {
+	if s.verify(id) != nil || id.authenticate() != nil {
 		return acctInvalid
-	}
-	var token windows.Token
-	password := windows.StringToUTF16(id.Password)
-	defer clear(password)
-	ok, _, _ := acctLogon.Call(uintptr(unsafe.Pointer(windows.StringToUTF16Ptr(id.User))), uintptr(unsafe.Pointer(windows.StringToUTF16Ptr("."))),
-		uintptr(unsafe.Pointer(&password[0])), 2, 0, uintptr(unsafe.Pointer(&token)))
-	if ok == 0 {
-		return acctInvalid
-	}
-	defer token.Close()
-	owner, err := token.GetTokenUser()
-	if err != nil || owner.User.Sid.String() != id.SID || token.IsElevated() {
-		return acctInvalid
-	}
-	groups, err := token.GetTokenGroups()
-	if err != nil {
-		return acctInvalid
-	}
-	for _, group := range groups.AllGroups() {
-		if group.Sid.IsWellKnown(windows.WinBuiltinAdministratorsSid) {
-			return acctInvalid
-		}
 	}
 	return s.deleteVerified(id)
 }
@@ -375,6 +366,9 @@ func (s acctScope) create(commit func(acctIdentity) error) (err error) {
 		}()
 		if err = s.addUsersGroup(id); err != nil {
 			return err
+		}
+		if id.authenticate() != nil {
+			return acctFailed
 		}
 		return commit(id)
 	}
@@ -482,8 +476,15 @@ func (s acctScope) transact(action string, id acctIdentity) error {
 		}
 		return s.remove(id)
 	}
+	return s.transactIPC(action, id)
+}
+
+func (s acctScope) transactIPC(action string, id acctIdentity) error {
+	if action != "create" && action != "remove" {
+		return acctInvalid
+	}
 	channel := acctRandom(32)
-	sa, err := acctSecurity("D:P(A;;GA;;;" + s.owner + ")(A;;GRGW;;;BA)")
+	sa, err := acctSecurity("O:" + s.owner + "D:P(A;;GA;;;" + s.owner + ")(A;;GRGW;;;BA)")
 	if err != nil {
 		return err
 	}
@@ -563,7 +564,18 @@ func acctRequester(pipe windows.Handle, expected uint32) (string, error) {
 	}
 	var token windows.Token
 	if windows.OpenProcessToken(process, windows.TOKEN_QUERY, &token) != nil {
-		return "", acctIPC
+		// With a different admin's credentials the parent token may be
+		// inaccessible. Use the kernel-enforced owner of its authenticated
+		// local pipe, without requesting debug privileges.
+		sd, err := windows.GetSecurityInfo(pipe, windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+		if err != nil {
+			return "", acctIPC
+		}
+		sid, _, err := sd.Owner()
+		if err != nil || sid == nil || !sid.IsValid() {
+			return "", acctIPC
+		}
+		return sid.String(), nil
 	}
 	defer token.Close()
 	owner, err := token.GetTokenUser()
@@ -574,7 +586,7 @@ func acctRequester(pipe windows.Handle, expected uint32) (string, error) {
 }
 
 func elevated(args []string) error {
-	if len(args) != 3 || (args[0] != "create" && args[0] != "remove") || !acctHex.MatchString(args[1]) || !windows.GetCurrentProcessToken().IsElevated() {
+	if windows.RtlGetVersion().ProductType == 2 || len(args) != 3 || (args[0] != "create" && args[0] != "remove") || !acctHex.MatchString(args[1]) || !windows.GetCurrentProcessToken().IsElevated() {
 		return acctDenied
 	}
 	pid, err := strconv.ParseUint(args[2], 10, 32)

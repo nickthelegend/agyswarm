@@ -49,7 +49,7 @@ try {
     if ($CheckUpgrade -and (Get-Content -Raw $sentinel) -ne 'keep') {
         throw 'Edition upgrade removed a user file.'
     }
-    foreach ($relative in 'AgySwarm.exe','Launch.cmd','runtime/node.exe','runtime/LICENSE','dist/src/cli.js','Uninstall.exe') {
+    foreach ($relative in 'AgySwarm.exe','Launch.cmd','runtime/node.exe','runtime/AgySwarmProfiles.exe','dist/src/windows-child.js','dist/src/skill-reader.mjs','runtime/LICENSE','dist/src/cli.js','Uninstall.exe') {
         if (-not (Test-Path -LiteralPath (Join-Path $install $relative))) { throw "Missing $relative" }
     }
     if (-not (Test-Path $shortcut) -or (Test-Path $desktop)) { throw 'Incorrect shortcut selection.' }
@@ -123,7 +123,7 @@ try {
         Invoke-Setup $uninstall '/S'
     }
     $paths = @($registry, $shortcut, $uninstall, (Join-Path $install 'AgySwarm.exe'),
-        (Join-Path $install 'package.json'), (Join-Path $install 'runtime/node.exe'), (Join-Path $install 'dist/src/cli.js'))
+        (Join-Path $install 'package.json'), (Join-Path $install 'runtime/AgySwarmProfiles.exe'), (Join-Path $install 'runtime/node.exe'), (Join-Path $install 'dist/src/cli.js'))
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
         $left = @($paths | Where-Object {Test-Path -LiteralPath $_})

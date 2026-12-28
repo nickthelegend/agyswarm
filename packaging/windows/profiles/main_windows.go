@@ -66,6 +66,8 @@ func handle(args []string) (int, error) {
 	if err != nil {
 		return 1, fmt.Errorf("Could not prepare the Windows worker tools: %w", err)
 	}
+	// Avoid resolving worker scripts via private ancestor directories. The
+	// bridge itself is created under a protected, read-only worker DACL.
 	return runWorker(home, filepath.Join(rt, "node.exe"), rt, append([]string{"--preserve-symlinks", "--preserve-symlinks-main", "worker.mjs"}, args[3:]...))
 }
 

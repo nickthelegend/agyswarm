@@ -197,11 +197,11 @@ export async function privateLogin(
     () => {
       if (!notified) stop()
     },
-    standalone ? 120000 : windowsWorker ? 60000 : 30000,
+    standalone ? 120000 : windowsWorker ? 600000 : 45000,
   )
   for (const stream of [child.stdout, child.stderr]) {
     let tail = ''
-    stream.setEncoding('utf8').on('data', (chunk: string) => {
+    const observe = (chunk: string) => {
       if (notified || stopping) return
       const parts = (tail + chunk).split(/\s+/)
       tail = parts.pop() ?? ''
@@ -235,7 +235,11 @@ export async function privateLogin(
             })
         return
       }
-    })
+    }
+    stream
+      .setEncoding('utf8')
+      .on('data', observe)
+      .once('end', () => observe(' '))
   }
   try {
     const [code] = await once(child, 'close')
@@ -243,7 +247,9 @@ export async function privateLogin(
     await stopping
     if (tunnelError) throw tunnelError
     signal.throwIfAborted()
-    if (code !== 0 || !notified || stopping)
+    // On Windows the CLI may complete directly in a browser without
+    // printing a URL. The caller always verifies login --status and models.
+    if (code !== 0 || (!windowsWorker && !notified) || stopping)
       throw new Error(
         notified
           ? 'Google sign-in did not finish. Use a browser on this computer and allow localhost forwarding.'

@@ -55,5 +55,9 @@ jobs:
           go build -trimpath -ldflags="-s -w -H=windowsgui" -o ../../../runtime/AgySwarmProfiles.exe .
           if ($LASTEXITCODE -ne 0) { throw 'Helper build failed' }
           go build -trimpath -o ../../../runtime/fixture.exe ./testdata/fixture_windows.go
+      - name: Test administrator handoff and protected account binding
+        working-directory: packaging/windows/profiles
+        run: go test -v -count=1 .
       - name: Check two Windows profiles and the official CLI sign-in link
+        if: success() || failure()
         run: node scripts/profiles-check.mjs

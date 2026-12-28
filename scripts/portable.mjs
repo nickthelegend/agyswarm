@@ -148,6 +148,29 @@ function bundle(target, edition) {
 
     // Include the same terminal-free launcher in the ZIP and the installed app.
     if (edition) {
+      execFileSync(
+        'go',
+        [
+          'build',
+          '-mod=readonly',
+          '-buildvcs=false',
+          '-trimpath',
+          '-ldflags=-s -w -H=windowsgui',
+          '-o',
+          join(folder, 'runtime', 'AgySwarmProfiles.exe'),
+          '.',
+        ],
+        {
+          cwd: join(root, 'packaging', 'windows', 'profiles'),
+          stdio: 'inherit',
+          env: {
+            ...process.env,
+            GOOS: 'windows',
+            GOARCH: target.platform === 'win-x64' ? 'amd64' : 'arm64',
+            CGO_ENABLED: '0',
+          },
+        },
+      )
       for (const file of ['AgySwarm.ico', 'launcher.nsi', 'edition.nsh'])
         copyFileSync(join(root, 'packaging/windows', file), join(stage, file))
       execFileSync(
@@ -163,6 +186,7 @@ function bundle(target, edition) {
       .sort()
     const executable = new Set([
       'AgySwarm.exe',
+      'runtime/AgySwarmProfiles.exe',
       'Launch.command',
       'dist/src/cli.js',
       'runtime/' + binary,

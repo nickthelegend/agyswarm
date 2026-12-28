@@ -641,6 +641,8 @@ export class Engine {
         if (p.runner === 'windows') {
           if (data.manual === true || data.terminal === true)
             throw Error('Windows workers use browser sign-in.')
+          // Recheck after a quit between Google's callback and model discovery.
+          p.remembered = true
           return this.startBrowserLogin(p, 'remember')
         }
         if (isIsolated(p.runner)) {

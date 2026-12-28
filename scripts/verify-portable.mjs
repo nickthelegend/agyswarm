@@ -24,7 +24,16 @@ async function verify(edition) {
     if (win) execFileSync('tar.exe', ['-xf', archive, '-C', base])
     else execFileSync('unzip', ['-q', archive, '-d', base])
     for (const file of [
-      ...(win ? ['runtime/node.exe', 'AgySwarm.exe', 'Launch.cmd'] : ['runtime/node', 'Launch.command']),
+      ...(win
+        ? [
+            'runtime/node.exe',
+            'runtime/AgySwarmProfiles.exe',
+            'dist/src/windows-child.js',
+            'dist/src/skill-reader.mjs',
+            'AgySwarm.exe',
+            'Launch.cmd',
+          ]
+        : ['runtime/node', 'Launch.command']),
       'docker/Dockerfile',
       'docker/agyswarm-profile',
       'dist/src/cli.js',

@@ -34,6 +34,11 @@ jobs:
         with:
           node-version: '24'
           cache: npm
+      - uses: actions/setup-go@v7
+        if: matrix.platform == 'win'
+        with:
+          go-version-file: packaging/windows/profiles/go.mod
+          cache: false
       - name: Install NSIS
         if: matrix.platform == 'win'
         run: sudo apt-get update -qq && sudo apt-get install -y nsis unzip zip
