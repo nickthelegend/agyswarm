@@ -117,7 +117,10 @@ export class Engine {
         (p) => p.runner === 'native' && Number.isFinite(p.checkedAt) && (p.checkedAt ?? 0) > 0,
       )
       if (this.nativeAtStartup) clearSession(this.nativeAtStartup)
-      for (const p of state.profiles) if (isIsolated(p.runner) || p.runner === 'windows') clearSession(p)
+      // A saved error describes an earlier run. Docker may be running or the CLI
+      // updated since, so ask for a fresh check instead of showing it again.
+      for (const p of state.profiles)
+        if (p.error || isIsolated(p.runner) || p.runner === 'windows') clearSession(p)
       // Never replay a billed turn after a daemon restart.
       for (const t of state.tasks)
         if (t.status === 'running') {

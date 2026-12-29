@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { healthCheck, managedPath, nativeStatus } from '../src/runtime.js'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { healthCheck, installCli, managedPath, nativeStatus } from '../src/runtime.js'
 import { Engine } from '../src/engine.js'
 import { emptyState, load } from '../src/storage.js'
 import { sampleState } from '../src/demo.js'
@@ -135,4 +137,50 @@ test('native setup only checks CLI capabilities and never starts a guest or an O
   await assert.rejects(app.action('native-status', { id: p.id }), /native worker/)
   await app.close()
   assert.equal(existsSync(managedPath(root)), false)
+})
+
+test('a slow CLI download may take as long as it needs while a stalled one fails', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'agyswarm-download-'))
+  // A real local response, so cancellation behaves as it does against Google.
+  // '/slow' trickles to the end. '/stalled' sends one piece and then nothing.
+  const server = createServer(async (req, res) => {
+    res.write('x')
+    if (req.url === '/stalled') return
+    for (let i = 0; i < 12; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      res.write('x')
+    }
+    res.end()
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+    rmSync(root, { recursive: true, force: true })
+  })
+  const base = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
+  const network = globalThis.fetch
+  let route = '/slow'
+  t.mock.method(globalThis, 'fetch', (_: unknown, init?: RequestInit) => network(base + route, init))
+  // The whole transfer outlasts the limit, but no single gap does. Reaching the
+  // checksum proves the download was read to the end.
+  await assert.rejects(installCli(root, 600), /checksum mismatch/)
+  route = '/stalled'
+  await assert.rejects(installCli(root, 300), /download stalled/)
+  assert.ok(!existsSync(managedPath(root)))
+})
+test('a saved worker error is not shown again after a restart', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'agyswarm-stale-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const state = emptyState()
+  const worker = { name: 'Worker', plan: '', model: '', models: [], checkedAt: 1 }
+  state.profiles.push(
+    { ...worker, id: '1111111111111111', runner: 'docker', error: 'failed to connect to the docker API' },
+    { ...worker, id: '2222222222222222', runner: 'docker' },
+  )
+  const engine = new Engine(root, state)
+  assert.equal(state.profiles[0].error, undefined)
+  assert.equal(state.profiles[0].checkedAt, undefined)
+  assert.equal(state.profiles[1].checkedAt, 1)
+  await engine.close()
 })

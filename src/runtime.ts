@@ -49,7 +49,9 @@ export function managedPath(root: string) {
     process.platform === 'win32' ? 'agy.exe' : 'agy',
   )
 }
-export async function installCli(root: string) {
+// The download is over 300 MB, so only a stalled transfer is given up on. A
+// limit on the total time would make installation impossible on slow links.
+export async function installCli(root: string, stallMs = 60_000) {
   const target = managedPath(root)
   const spec = binaries[process.platform + '-' + process.arch]
   if (!spec)
@@ -63,9 +65,18 @@ export async function installCli(root: string) {
   const [file, expected] = spec
   await mkdir(dirname(target), { recursive: true, mode: 0o700 })
   const temp = await mkdtemp(join(dirname(target), 'install-'))
+  const stalled = new AbortController()
+  let timer: NodeJS.Timeout | undefined
+  const progressed = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      stalled.abort(new Error('CLI download stalled. Check your internet connection and try again.'))
+    }, stallMs)
+  }
   try {
     console.log('Downloading Antigravity CLI ' + version + ' from Google for AgySwarm only.')
-    const reply = await fetch(source + file, { redirect: 'error', signal: AbortSignal.timeout(180000) })
+    progressed()
+    const reply = await fetch(source + file, { redirect: 'error', signal: stalled.signal })
     if (!reply.ok || !reply.body) throw new Error('CLI download failed (HTTP ' + reply.status + ').')
     const payload = join(temp, 'download')
     const digest = createHash('sha512')
@@ -73,12 +84,15 @@ export async function installCli(root: string) {
       reply.body,
       async function* (stream) {
         for await (const chunk of stream) {
+          progressed()
           digest.update(chunk)
           yield chunk
         }
       },
       createWriteStream(payload, { flags: 'wx', mode: 0o600 }),
+      { signal: stalled.signal },
     )
+    clearTimeout(timer)
     if (digest.digest('hex') !== expected) throw new Error('CLI checksum mismatch. Nothing installed.')
     let binary = payload
     if (file.endsWith('.tar.gz')) {
@@ -88,7 +102,10 @@ export async function installCli(root: string) {
     await chmod(binary, 0o700)
     await rename(binary, target)
     console.log('Verified and installed at ' + target)
+  } catch (error) {
+    throw stalled.signal.aborted ? stalled.signal.reason : error
   } finally {
+    clearTimeout(timer)
     await rm(temp, { recursive: true, force: true })
   }
 }
