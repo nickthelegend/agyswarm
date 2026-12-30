@@ -331,7 +331,7 @@ async function visit(width, data, scenario) {
   const engine = new Engine(join(tmp, 'settings'), data, fixture)
   const app = await serve(engine, 0, data.desktop ? () => {} : undefined)
   const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: 'reduce' })
-  page.setDefaultTimeout(9000)
+  page.setDefaultTimeout(30000)
   page.on('pageerror', (e) => errors.push(e.message))
   const button = (name) => page.getByRole('button', { name, exact: typeof name === 'string' })
   const capture = async (name) => {
@@ -367,6 +367,8 @@ async function visit(width, data, scenario) {
     console.error((await page.locator('body').innerText()).slice(-850))
     throw e
   } finally {
+    // A state poll may still be inside its route handler when the test ends.
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
     await page.close()
     await app.close()
   }

@@ -74,7 +74,7 @@ async function until(checkStatus) {
 }
 
 async function smoke() {
-  check(process.platform === 'darwin' || process.platform === 'linux')
+  check(['darwin', 'linux', 'win32'].includes(process.platform))
   const cache = join(homedir(), '.cache')
   mkdirSync(cache, { recursive: true, mode: 0o700 })
   const temp = mkdtempSync(join(cache, 'agyswarm-offline-'))
