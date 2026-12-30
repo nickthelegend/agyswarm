@@ -23,6 +23,8 @@ switch (command) {
   case 'login --status':
     if (has('offline')) offline()
     if (has('unsigned')) process.exit(1)
+    if (has('alpha')) console.error('Signed in as alpha@example.test')
+    else if (has('bravo')) console.log('Account: bravo@example.test')
     if (has('launcher')) { console.error('private-detail'); process.exit(125) }
     if (has('failed')) { console.error('private-detail'); process.exit(2) }
     break
@@ -247,4 +249,43 @@ test('a local Windows launch failure never requests a new Google sign-in', async
   assert.doesNotMatch(p.error!, /Sign in to Google|private-detail/)
   assert.deepEqual(calls(p), ['login --status'])
   assert.ok(!p.checkedAt && !p.windowsRestored && p.remembered)
+})
+
+test('Windows remembers a reported account across relaunches without persisting the address', async (t) => {
+  const {
+    engine,
+    profiles: [a, b],
+    root,
+    mark,
+  } = setup(t, 2)
+  mark(a, 'alpha')
+  mark(b, 'bravo')
+  await engine.restoreSignIns()
+  assert.deepEqual([a.windowsIdentity, b.windowsIdentity], ['reported', 'reported'])
+  assert.ok(!readFileSync(join(root, 'state.json'), 'utf8').includes('@example.test'))
+  await engine.close()
+  const next = new Engine(root, load(root))
+  try {
+    await next.restoreSignIns()
+    const [one, two] = next.state.profiles
+    assert.deepEqual([one.windowsIdentity, two.windowsIdentity], ['matched', 'matched'])
+    mark(two, 'alpha')
+    await next.action('refresh', { id: two.id })
+    assert.ok(!two.checkedAt && !two.windowsIdentity)
+    assert.match(two.error!, /different account/)
+    assert.ok(one.checkedAt)
+    await next.action('stop', { id: two.id })
+    assert.ok(!next.state.windowsAccountTags?.[two.id])
+    assert.ok(next.state.windowsAccountTags?.[one.id])
+  } finally {
+    await next.close()
+  }
+})
+
+test('two Windows workers cannot both attach to a single reported address', async (t) => {
+  const { engine, profiles, mark } = setup(t, 2)
+  for (const p of profiles) mark(p, 'alpha')
+  await engine.restoreSignIns()
+  assert.equal(profiles.filter((p) => p.checkedAt).length, 1)
+  assert.match(profiles.find((p) => !p.checkedAt)!.error!, /another worker/)
 })

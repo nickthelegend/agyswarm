@@ -82,12 +82,14 @@ async function checkFreshDesktop(users, project) {
     }
     assert.ok(restored, 'Fresh process could not restore both workers at app startup.')
     const { id } = await api('project', { root: project })
-    const check = await api('windows-verify', { project: id, ids, confirmed: true })
+    // The marker-only CLI deliberately supplies no email address.
+    const check = await api('windows-verify', { project: id, ids, confirmed: true, accountsConfirmed: true })
     assert.ok(check.id)
     let result
     for (let i = 0; i < 360; i++) {
       const state = await api('state')
       assert.equal(state.windowsCheck?.message, check.id)
+      assert.equal(state.windowsCheck?.accounts, 'manual')
       result = verificationResult(state)
       if (result && result.status !== 'pending') break
       await pause(250)

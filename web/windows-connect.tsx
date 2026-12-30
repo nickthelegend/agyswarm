@@ -309,7 +309,7 @@ export function WindowsConnect({
           <ul className="setup-plan">
             <li>AgySwarm names a standard local user automatically. It stays until removed.</li>
             <li>Windows asks for administrator approval (UAC).</li>
-            <li>Windows remembers this worker’s Google sign-in.</li>
+            <li>AgySwarm rechecks this Google sign-in when it opens.</li>
           </ul>
           <p className="warn">
             Code runs with that Windows user’s permissions. This isn’t a security sandbox.

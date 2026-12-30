@@ -41,6 +41,13 @@ export function load(root: string): State {
     ) ||
     state.profiles.filter((p) => p.runner === 'native').length > 1 ||
     new Set(state.profiles.map((p) => p.id)).size !== state.profiles.length ||
+    (state.windowsAccountTags !== undefined &&
+      (!state.windowsAccountTags ||
+        typeof state.windowsAccountTags !== 'object' ||
+        Array.isArray(state.windowsAccountTags) ||
+        Object.entries(state.windowsAccountTags).some(
+          ([id, tag]) => !/^[a-f0-9]{16}$/.test(id) || typeof tag !== 'string' || !/^[a-f0-9]{64}$/.test(tag),
+        ))) ||
     !Array.isArray(state.tasks) ||
     !Array.isArray(state.projects) ||
     state.projects.some(
@@ -62,7 +69,10 @@ export function save(root: string, state: State) {
   mkdirSync(root, { recursive: true, mode: 0o700 })
   const file = join(root, 'state.json')
   const { cliInstall, ...stored } = state
-  writeFileSync(file + '.tmp', JSON.stringify(stored), { mode: 0o600 })
+  // Every later snapshot replaces the previous one, including during normal
+  // shutdown. Flush Windows worker records before each atomic replacement.
+  const flush = state.profiles.some((p) => p.runner === 'windows')
+  writeFileSync(file + '.tmp', JSON.stringify(stored), { mode: 0o600, flush })
   renameSync(file + '.tmp', file)
 }
 export function lock(root: string, name = 'server') {

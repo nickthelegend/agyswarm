@@ -4,6 +4,7 @@ export type Edition = 'standalone' | 'wsl' | 'docker'
 export type Profile = {
   windowsUser?: string
   lastWindowsReadyAt?: number
+  windowsIdentity?: 'matched' | 'reported' | 'unavailable'
   windowsRestored?: 'startup' | 'after-restart'
   remembered?: boolean
   paused?: boolean
@@ -88,7 +89,8 @@ export type Message = {
   task?: string
 }
 export type State = {
-  windowsCheck?: { message: string; afterRestart: boolean }
+  windowsAccountTags?: Record<string, string>
+  windowsCheck?: { message: string; afterRestart: boolean; accounts?: 'manual' | 'reported' | 'matched' }
   maxParallel?: number
   cliInstall?: {
     phase: 'downloading' | 'verifying' | 'installing'

@@ -47,6 +47,24 @@ function outcome(result: Result): string {
       return 'Test failed'
     case 'unconfirmed':
       return 'Both replied, but timing is unconfirmed'
+    case 'unexpected':
+      return 'A reply was not exactly READY'
+  }
+}
+
+const hasEmail = (profile: Profile) =>
+  profile.windowsIdentity === 'reported' || profile.windowsIdentity === 'matched'
+
+function accountEvidence(accounts: NonNullable<State['windowsCheck']>['accounts']): string {
+  switch (accounts) {
+    case 'reported':
+      return 'The CLI reported two different email addresses at the time.'
+    case 'matched':
+      return 'Both CLI addresses matched the previous account checks.'
+    case 'manual':
+      return 'You confirmed two different accounts. The CLI did not identify both.'
+    default:
+      return 'Account identities were not verified.'
   }
 }
 
@@ -61,6 +79,8 @@ function Verify({ state, profiles }: { state: State; profiles: Profile[] }) {
   // Undefined until someone chooses, so the defaults follow readiness.
   const [picked, setPicked] = useState<string[]>()
   const [projectId, setProjectId] = useState('')
+  // The pair and sign-in checks the person confirmed. Any change voids it.
+  const [consent, setConsent] = useState('')
   const { busy, error, run } = useAction()
   const id = useId()
 
@@ -72,6 +92,10 @@ function Verify({ state, profiles }: { state: State; profiles: Profile[] }) {
   const result = verificationResult(state)
   const pending = result?.status === 'pending'
   const paused = chosen.find((profile) => profile.paused)
+  const manual = chosen.length === 2 && !chosen.every(hasEmail)
+  const consentKey = JSON.stringify(chosen.map((profile) => [profile.id, profile.checkedAt]))
+  const confirmed = manual && consent === consentKey
+  const waiting = !!busy || pending
 
   const hint =
     ready.length < 2
@@ -86,15 +110,23 @@ function Verify({ state, profiles }: { state: State; profiles: Profile[] }) {
               ? 'Resume ' + paused.name + ' to test.'
               : state.maxParallel === 1
                 ? 'Allow at least two tasks at once to test.'
-                : ''
-  const waiting = !!busy || pending
+                : manual && !confirmed && !waiting
+                  ? 'Confirm the accounts to test.'
+                  : ''
   const disabled = waiting || !!hint
   const estimated =
     result?.afterRestart || ready.some((profile) => profile.windowsRestored === 'after-restart')
 
   const test = () => {
     if (disabled || !project) return
-    void run('verify', () => call('windows-verify', { project: project.id, ids, confirmed: true }))
+    const body = {
+      project: project.id,
+      ids,
+      confirmed: true,
+      ...(manual ? { accountsConfirmed: true } : {}),
+    }
+    setConsent('')
+    void run('verify', () => call('windows-verify', body))
   }
 
   return (
@@ -121,9 +153,10 @@ function Verify({ state, profiles }: { state: State; profiles: Profile[] }) {
                     type="checkbox"
                     checked={checked}
                     disabled={!ok || (!checked && ids.length === 2)}
-                    onChange={() =>
+                    onChange={() => {
+                      setConsent('')
                       setPicked(checked ? ids.filter((item) => item !== profile.id) : [...ids, profile.id])
-                    }
+                    }}
                   />
                 )}
                 <span className="windows-verify-profile">
@@ -170,13 +203,32 @@ function Verify({ state, profiles }: { state: State; profiles: Profile[] }) {
         )}
 
         <div className="windows-verify-copy" id={id + 'about'}>
-          <p>Confirm two different Google accounts in your browser.</p>
+          {chosen.length === 2 && (
+            <p id={id + 'accounts'}>
+              {manual
+                ? 'The CLI did not report an email address for both profiles.'
+                : 'The CLI reports different email addresses for these profiles.'}
+            </p>
+          )}
           {project && (
             <p>
               Sends two Plan requests in <b>{project.name}</b> with project instructions. Uses quota.
             </p>
           )}
         </div>
+        {manual && (
+          <label className="windows-verify-row">
+            <input
+              type="checkbox"
+              data-testid="windows-verify-accounts"
+              checked={confirmed}
+              disabled={waiting}
+              aria-describedby={id + 'accounts'}
+              onChange={(event) => setConsent(event.target.checked ? consentKey : '')}
+            />
+            <span>I used two different Google accounts</span>
+          </label>
+        )}
 
         <Problem>{error}</Problem>
         <div className="windows-verify-action">
@@ -213,6 +265,7 @@ function Verify({ state, profiles }: { state: State; profiles: Profile[] }) {
                   {new Date(result.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
                 </time>
               </p>
+              <p className="health-detail">{accountEvidence(state.windowsCheck?.accounts)}</p>
               {result.afterRestart && <p className="health-detail">Restored after restart</p>}
               {!pending && <p className="health-detail">This is a past result. Test again to check now.</p>}
             </>

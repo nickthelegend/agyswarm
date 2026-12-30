@@ -9,6 +9,7 @@ import { promisify, stripVTControlCharacters } from 'node:util'
 import { cancelDocker, dockerCommand } from './docker.js'
 import { isIsolated } from './model.js'
 import { bundleCommand, guestFlags } from './bundle-vm.js'
+import { reportedAddress } from './windows-identity.js'
 import { windowsCommand } from './windows.js'
 import { stageGuest } from './guest-worktree.js'
 import { privateCommand, cancelPrivate, jobId } from './private.js'
@@ -125,7 +126,12 @@ export function profileEnv(home: string): NodeJS.ProcessEnv {
 }
 
 // Both authentication and task commands must use the same Windows logon boundary.
-export const windowsRuntime = { command: windowsCommand }
+export const windowsRuntime = {
+  command: windowsCommand,
+  async status(home: string, signal?: AbortSignal) {
+    return reportedAddress(await report(home, 'windows', ['login', '--status'], signal))
+  },
+}
 
 export function command(home: string, runner: Runner, cwd?: string, interactive = false, id?: string) {
   if (runner === 'windows') return windowsRuntime.command(home, agyBin(), cwd)
@@ -148,6 +154,7 @@ function diagnostic(message: string) {
 }
 
 export class WindowsCheckUnavailable extends Error {}
+class WindowsSignedOut extends Error {}
 
 async function report(home: string, runner: Runner, flags: string[], signal?: AbortSignal): Promise<string> {
   signal?.throwIfAborted()
@@ -162,7 +169,8 @@ async function report(home: string, runner: Runner, flags: string[], signal?: Ab
   child.child.stdin?.end()
   try {
     const { stdout, stderr } = await child
-    return stripVTControlCharacters(flags[0] === '--help' ? stdout + '\n' + stderr : stdout).trim()
+    const status = runner === 'windows' && flags[0] === 'login' && flags[1] === '--status'
+    return stripVTControlCharacters(flags[0] === '--help' || status ? stdout + '\n' + stderr : stdout).trim()
   } catch (error) {
     signal?.throwIfAborted()
     const e = error as Error & { stdout?: string; stderr?: string; killed?: boolean; code?: number | string }
@@ -181,7 +189,7 @@ async function report(home: string, runner: Runner, flags: string[], signal?: Ab
       )
         throw new WindowsCheckUnavailable('Could not reach Google. Check your connection and try again.')
       if (flags[0] === 'login' && flags[1] === '--status') {
-        if (e.code === 1) throw new Error('Sign in to Google, then check this worker again.')
+        if (e.code === 1) throw new WindowsSignedOut('Sign in to Google, then check this worker again.')
         throw new Error('Could not check this Windows worker. Check its profile and Antigravity CLI.')
       }
       if (flags[0] === 'models')
@@ -210,7 +218,20 @@ export async function privateSignedIn(home: string, runner: 'private' | 'standal
   }
 }
 export async function signOutPrivate(home: string, runner: 'private' | 'standalone' | 'windows') {
-  await report(home, runner, ['logout'])
+  try {
+    await report(home, runner, ['logout'])
+  } catch (error) {
+    // An already expired session may have nothing left to log out of.
+    // Do not discard its local binding on network or launcher failures.
+    if (runner === 'windows') {
+      try {
+        await windowsRuntime.status(home)
+      } catch (status) {
+        if (status instanceof WindowsSignedOut) return
+      }
+    }
+    throw error
+  }
 }
 export async function login(home: string, runner: Runner = 'native'): Promise<number> {
   if (runner === 'windows' || isIsolated(runner))
@@ -230,15 +251,18 @@ export async function listModels(
   home: string,
   runner: Runner = 'native',
   signal?: AbortSignal,
+  onAddress?: (address?: string) => void,
 ): Promise<string[]> {
   // A Windows profile always requires a positive status check. Do not rely on
   // model discovery alone or skip authentication when CLI help formatting changes.
-  if (runner === 'windows' || /^\s*login\s/m.test(await report(home, runner, ['--help'], signal))) {
+  if (runner === 'windows') {
+    const address = await windowsRuntime.status(home, signal)
+    onAddress?.(address)
+  } else if (/^\s*login\s/m.test(await report(home, runner, ['--help'], signal))) {
     try {
       await report(home, runner, ['login', '--status'], signal)
-    } catch (error) {
+    } catch {
       signal?.throwIfAborted()
-      if (runner === 'windows') throw error
       throw new Error('Sign in to Google, then check this worker again.')
     }
   }

@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { windowsRuntime } from '../src/agy.js'
 import type { AgyOptions, runAgy } from '../src/agy.js'
 import { Engine } from '../src/engine.js'
 import { usageOf, type PlanItem, type Profile, type Project, type Task, type Worker } from '../src/model.js'
@@ -1021,6 +1022,7 @@ test('explicit Windows pair check uses two fresh, isolated Plan requests and rec
     options.onStream?.('result')
   })
   const { verificationResult } = await import('../src/verification.js')
+  t.mock.method(windowsRuntime, 'status', async () => undefined)
   const request = {
     ids: [first.agent, second.agent],
     project,
@@ -1042,8 +1044,10 @@ test('explicit Windows pair check uses two fresh, isolated Plan requests and rec
   state.maxParallel = 1
   await assert.rejects(verify(), /at least two/)
   state.maxParallel = 2
+  await assert.rejects(verify(), /two different Google accounts/)
   assert.equal(state.tasks.length, 0)
-  await verify()
+  await verify({ accountsConfirmed: true })
+  assert.equal(state.windowsCheck?.accounts, 'manual')
   await assert.rejects(verify(), /free worker slots/)
   await engine.idle()
   assert.equal(calls.length, 2)
@@ -1051,6 +1055,7 @@ test('explicit Windows pair check uses two fresh, isolated Plan requests and rec
   assert.notEqual(calls[0].home, calls[1].home)
   for (const o of calls) {
     assert.equal(o.runner, 'windows')
+    assert.equal(o.finalOnly, true)
     assert.equal(o.mode, 'plan')
     assert.ok(!o.fullAccess)
     assert.equal(o.conversationId, undefined)

@@ -25,12 +25,16 @@ export function canVerify(p: Profile) {
 }
 
 type Result = {
-  status: 'pending' | 'parallel' | 'sequential' | 'failed' | 'unconfirmed'
+  status: 'pending' | 'parallel' | 'sequential' | 'unexpected' | 'failed' | 'unconfirmed'
   names: string[]
   project: string
   at: number
   overlapMs?: number
   afterRestart: boolean
+}
+
+function validTime(ms: number | undefined): ms is number {
+  return typeof ms === 'number' && Number.isFinite(ms) && ms > 0
 }
 
 export function verificationResult(state: State): Result | undefined {
@@ -47,15 +51,27 @@ export function verificationResult(state: State): Result | undefined {
   }
   // Only the two original attempts count. A retry is a separate turn.
   const turns = tasks.map((t) => t.turns[0])
-  if (tasks.some((t, i) => !turns[i].endedAt && (t.status === 'queued' || t.status === 'running')))
+  if (turns.some((t) => !t)) return { ...pair, status: 'failed' }
+  if (
+    tasks.some(
+      (t, i) =>
+        t.turns.length === 1 && turns[i].endedAt == null && (t.status === 'queued' || t.status === 'running'),
+    )
+  )
     return { ...pair, status: 'pending' }
-  if (turns.some((t) => !!t.error || !t.text.trim() || !t.endedAt)) return { ...pair, status: 'failed' }
+  if (
+    turns.some(
+      (t) => t.error != null || typeof t.text !== 'string' || !t.text.trim() || !validTime(t.endedAt),
+    )
+  )
+    return { ...pair, status: 'failed' }
+  if (turns.some((t) => t.text.trim() !== 'READY')) return { ...pair, status: 'unexpected' }
   const [a, b] = turns
   if (
-    a.cliFirstMs == null ||
-    b.cliFirstMs == null ||
-    a.cliResultMs == null ||
-    b.cliResultMs == null ||
+    !validTime(a.cliFirstMs) ||
+    !validTime(b.cliFirstMs) ||
+    !validTime(a.cliResultMs) ||
+    !validTime(b.cliResultMs) ||
     a.cliFirstMs >= a.cliResultMs ||
     b.cliFirstMs >= b.cliResultMs
   )

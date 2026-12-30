@@ -28,7 +28,9 @@ export function windowsCommand(home: string, cli: string, task = '-', action = '
 export async function manageAccount(home: string, action: 'create' | 'remove') {
   const { bin, cwd } = base(home)
   try {
-    const { stdout } = await exec(bin, [action, home], {
+    // The engine requests setup only before it has a Windows username.
+    // That explicit signal permits recovery of an interrupted legacy creation.
+    const { stdout } = await exec(bin, [action === 'create' ? 'setup' : action, home], {
       cwd,
       timeout: 180000,
       windowsHide: true,

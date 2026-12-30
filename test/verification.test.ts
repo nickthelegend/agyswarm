@@ -27,6 +27,7 @@ test('verification measures only overlapping CLI streams, never setup or retries
   for (const task of state.tasks.slice(0, 2)) {
     task.status = 'done'
     task.turns[0].endedAt = Date.now()
+    task.turns[0].text = 'READY'
   }
   assert.equal(result()?.status, 'unconfirmed')
   a.cliFirstMs = 100
@@ -37,11 +38,68 @@ test('verification measures only overlapping CLI streams, never setup or retries
   b.cliFirstMs = 120
   assert.equal(result()?.status, 'parallel')
   assert.equal(result()?.overlapMs, 30)
+  for (const at of [NaN, Infinity, -Infinity, 0, -1, 120, 119]) {
+    b.cliResultMs = at
+    assert.equal(result()?.status, 'unconfirmed')
+    assert.equal(result()?.overlapMs, undefined)
+  }
+  b.cliResultMs = 400
   b.error = 'offline'
   state.tasks[1].turns.push({ ...a })
   assert.equal(result()?.status, 'failed')
   state.tasks[1].agent = state.tasks[0].agent
   assert.equal(result(), undefined)
+})
+
+test('the two original Windows results must both be exactly READY after trimming', () => {
+  const state = sampleState()
+  state.demo = false
+  state.windowsCheck = { message: 'check', afterRestart: false }
+  const pair = state.tasks.slice(0, 2)
+  const result = () => verificationResult(state)
+  for (const task of pair) {
+    task.message = 'check'
+    task.status = 'done'
+    Object.assign(task.turns[0], { text: '  READY\r\n', endedAt: 300, cliFirstMs: 100, cliResultMs: 200 })
+  }
+  assert.equal(result()?.status, 'parallel')
+  for (const task of pair) {
+    const original = task.turns[0]
+    for (const text of ['ready', 'READY.', 'NOT READY', 'READY\nREADY', 'Please sign in.']) {
+      original.text = text
+      assert.equal(result()?.status, 'unexpected')
+      assert.equal(result()?.overlapMs, undefined)
+    }
+    original.text = ' \n '
+    assert.equal(result()?.status, 'failed')
+    original.text = 'READY'
+  }
+  const [first, second] = pair
+  first.turns.push({ ...first.turns[0] })
+  first.turns[0].text = 'wrong answer'
+  assert.equal(result()?.status, 'unexpected')
+  first.status = 'running'
+  first.turns[0].text = 'READY'
+  delete first.turns[0].endedAt
+  assert.equal(result()?.status, 'failed')
+  second.turns = []
+  assert.equal(result()?.status, 'failed')
+})
+
+test('final-only verification uses the result even if earlier stream text looked correct', () => {
+  let text = ''
+  const turn = new AgyTurn((event) => {
+    if (event.type === 'text') text += event.text
+  }, true)
+  turn.line(
+    JSON.stringify({
+      event: 'step_update',
+      step_update: { step_type: 'agent_response', step_index: 0, text_delta: 'READY' },
+    }),
+  )
+  turn.line(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Please sign in.' } }))
+  turn.finish(0, '')
+  assert.equal(text, 'Please sign in.')
 })
 
 test('result-only responses cannot supply a fabricated stream start', () => {

@@ -51,13 +51,15 @@ The desktop packages include Node.js. The Windows binaries are unsigned and the 
 5. Choose **Sign in with Google**. Open the sign-in link on this PC and choose the right Google account in your browser. **Copy Google link** lets you use a different browser profile. Keep the link private. Google sends the result directly to the official CLI. Wait for models to appear.
 6. Select **Add another account** during setup or **Add account** from the board and repeat for a second worker. Use a different Google account in the browser. Each worker can run one turn at a time.
 
-**Testing the Windows Standalone 0.6.1 preview** — Open **System check → Windows profiles** to check which workers reconnected and run two Plan requests. [Test before and after a PC restart](docs/windows-standalone-check.md). This check is new in the preview. The stable downloads above are v0.6.0.
+**[Windows Standalone 0.6.2 preview](https://github.com/nickthelegend/agyswarm/releases/tag/v0.6.2-rc.1)** — Open **System check → Windows profiles** to check which workers reconnected and run two Plan requests. [Test before and after a PC restart](docs/windows-standalone-check.md). This check is new in the preview. The stable downloads above are v0.6.0.
 
 ### How Windows profiles work
 
 The Windows account is real and may appear on the Windows sign-in screen. You do not need to switch users. The app requests elevation only for creating or removing the account. Local policy must permit new local users and Windows Secondary Logon. Use a private, fixed local NTFS data folder. Keep the same computer, Windows login and app data path. Switching Windows editions keeps your existing workers. Existing VM, WSL and Docker workers keep their original runtime.
 
 AgySwarm generates a random non-expiring local password for the worker. It stores the local sign-in under the worker folder, protected by [Windows DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) for your desktop login. The [official CLI](https://antigravity.google/docs/install/?tab=cli) manages Google authorization in each worker's Windows profile. Anyone able to run programs as your desktop user may be able to use these workers. Keep the app and user data private.
+
+When the CLI identifies a signed-in address, the app saves a per-worker hash for local comparison. It checks for changed and duplicate addresses on reconnect and before **Test parallel replies**. The sign-in status output and raw address are excluded from this comparison record. When the CLI omits addresses, the test records your manual confirmation separately. AgySwarm leaves Google session storage and renewal to Antigravity.
 
 Opening the app rechecks connected profiles without prompting for administrator approval, opening a browser or restarting queued work. An expired or revoked Google sign-in needs another browser sign-in. **Sign out** disconnects Google for just that worker. To retire it, sign out and choose **Remove Windows user** in the worker settings. Confirm the displayed username and Windows prompt. This deletes the generated local user and saved local sign-in. Windows profile files and board history remain on disk. Remove unwanted users before uninstalling AgySwarm. Uninstalling alone leaves accounts and app data in place.
 

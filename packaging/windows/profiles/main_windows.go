@@ -54,8 +54,8 @@ func handle(args []string) (int, error) {
 		}
 		return 0, nil
 	}
-	if args[0] == "create" && len(args) == 2 {
-		if err := provision(home); err != nil {
+	if (args[0] == "create" || args[0] == "setup") && len(args) == 2 {
+		if err := provision(home, args[0] == "setup"); err != nil {
 			return 1, err
 		}
 		user, _, _, err := loadAccount(home)

@@ -49,11 +49,12 @@ export async function testWindowsVerify({ page, button, capture, engine }) {
     if (path === '/api/windows-verify') {
       assert.deepEqual(route.request().postDataJSON(), {
         confirmed: true,
+        accountsConfirmed: true,
         ids: profiles.map((p) => p.id),
         project: 'repo',
       })
       ++tests
-      state.windowsCheck = { message: 'challenge', afterRestart: true }
+      state.windowsCheck = { message: 'challenge', afterRestart: true, accounts: 'manual' }
       for (const [i, p] of profiles.entries())
         state.tasks.push({
           ...state.tasks[0],
@@ -86,9 +87,13 @@ export async function testWindowsVerify({ page, button, capture, engine }) {
   await run.waitFor()
   assert.equal(tests, 0)
   assert.equal(await panel.getByText('Restored after restart', { exact: true }).count(), 2)
+  assert.equal(await run.getAttribute('aria-disabled'), 'true')
+  await panel.getByTestId('windows-verify-accounts').check()
   await run.click()
   await panel.getByText(/CLI sessions overlapped/).waitFor()
   assert.equal(tests, 1)
+  await panel.getByText(/You confirmed two different accounts/).waitFor()
+  assert.equal(await panel.getByTestId('windows-verify-accounts').isChecked(), false)
   await capture('windows-verify')
   await page.keyboard.press('Escape')
   assert.equal(engine.state.profiles.length, 0)

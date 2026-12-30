@@ -56,6 +56,9 @@ func TestAccountIPC(t *testing.T) {
 	// If the pipe fails after local storage succeeds, use the direct
 	// administrator path to remove this test's account before deleting files.
 	t.Cleanup(func() {
+		if _, err := os.Stat(s.file); errors.Is(err, os.ErrNotExist) {
+			_ = s.pending().moveRecord(s.file)
+		}
 		if err := removeAccount(home); err != nil {
 			t.Errorf("Test account cleanup failed: %v", err)
 		}
@@ -79,11 +82,37 @@ func TestAccountIPC(t *testing.T) {
 	if err != nil || bytes.Contains(record, []byte(password)) {
 		t.Fatal("Expected a protected record")
 	}
+	// Simulate an app exit after the administrator committed, before the
+	// app promoted the durable pending record. Never expose it to launch.
+	if err = s.moveRecord(s.pending().file); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err = loadAccount(home); !errors.Is(err, acctInvalid) {
+		t.Fatal("Launched with a pending record")
+	}
+	release, err := s.claimSetup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, conflict := s.recoverSetup(true)
+	release()
+	if !errors.Is(conflict, acctIPC) {
+		t.Fatal("Recovery raced an administrator transaction")
+	}
+	if ready, err := s.recoverSetup(true); err != nil || !ready {
+		t.Fatal("Did not recover a committed Windows user")
+	}
+	if recovered, err := s.read(); err != nil || recovered != id {
+		t.Fatal("Recovery changed the original identity")
+	}
 	if err = os.WriteFile(other.file, record, 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = other.read(); !errors.Is(err, acctInvalid) {
 		t.Fatal("DPAPI accepted a copied record")
+	}
+	if _, err = other.recoverSetup(true); !errors.Is(err, acctInvalid) {
+		t.Fatal("Recovery accepted a record from another profile")
 	}
 	if _, _, _, err = loadAccount(otherHome); !errors.Is(err, acctInvalid) {
 		t.Fatal("Loaded a copied record")
@@ -99,6 +128,31 @@ func TestAccountIPC(t *testing.T) {
 	}
 	if _, err = s.lookup(id.User); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("Expected test account to be gone")
+	}
+	// Old builds could leave a final record after administrative rollback.
+	if _, err = s.recoverSetup(false); !errors.Is(err, acctInvalid) {
+		t.Fatal("Discarded a configured worker's record")
+	}
+	if ready, err := s.recoverSetup(true); err != nil || ready {
+		t.Fatal("Could not retry interrupted legacy setup")
+	}
+	if err = os.WriteFile(s.pending().file, record, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if ready, err := s.recoverSetup(true); err != nil || ready {
+		t.Fatal("Could not retry after administrator rollback")
+	}
+	archives, err := filepath.Glob(s.file + ".interrupted-*")
+	if err != nil || len(archives) != 2 {
+		t.Fatal("Interrupted records were not preserved")
+	}
+	for _, path := range archives {
+		if b, err := os.ReadFile(path); err != nil || !bytes.Equal(b, record) {
+			t.Fatal("Recovery changed the protected record")
+		}
+	}
+	if err = os.WriteFile(s.file, record, 0600); err != nil {
+		t.Fatal(err)
 	}
 	if err = removeAccount(home); err != nil {
 		t.Fatal("Could not clean up a stale record")
