@@ -3,7 +3,8 @@ import { Download, LogIn, Power, RefreshCw, Trash2, UserRoundPlus } from 'lucide
 import type { Profile } from '../src/model.js'
 import { call, notify, useAction, useSwarm } from './api.js'
 import { BrowserLink } from './browser-link.js'
-import { RESTART, install, installState, onInstalled } from './health.js'
+import { RESTART, install, installState, onInstalled, useCliInstall } from './health.js'
+import { InstallProgress } from './install-progress.js'
 import { isReady } from './lib.js'
 import { useLoginLinkPoll } from './private-connect.js'
 import { Problem, Spinner } from './ui.js'
@@ -75,6 +76,9 @@ export function WindowsConnect({
       await inspect()
     })
   }, [installed, preparing, busy, polling, prepare, inspect])
+  const progress = useCliInstall(() => {
+    if (!demo) void prepare('status', inspect)
+  })
 
   const reset = useCallback(() => {
     attempt.current++
@@ -191,6 +195,14 @@ export function WindowsConnect({
             Cancel sign-in
           </button>
         </div>
+      </div>
+    )
+
+  // A CLI that already works keeps its controls while another copy installs.
+  if (!signedIn && progress && !status?.ready)
+    return (
+      <div className="connect" data-testid="windows-cli">
+        <InstallProgress progress={progress} name="Antigravity CLI" />
       </div>
     )
 

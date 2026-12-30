@@ -50,7 +50,12 @@ export async function serve(engine: Engine, port = 0, quit?: () => void) {
         return json(401, { error: 'Reopen AgySwarm to get a fresh private link.' })
       try {
         if (route === '/api/state' && req.method === 'GET')
-          return json(200, { ...engine.state, edition, desktop: quit ? true : undefined })
+          return json(200, {
+            ...engine.state,
+            cliInstall: engine.cliInstall,
+            edition,
+            desktop: quit ? true : undefined,
+          })
         if (req.method !== 'POST') return json(405, { error: 'Expected a POST request.' })
         const data = await payload(req)
         if (route === '/api/quit') {

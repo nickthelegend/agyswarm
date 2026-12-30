@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  ChartColumn,
   ChevronDown,
   FolderPlus,
   MessageSquare,
@@ -23,10 +24,12 @@ import { Launch } from './launch.js'
 import type { Focus } from './lib.js'
 import { laneOf, onBoard, remember, remembered, shortPath } from './lib.js'
 import { Setup } from './setup.js'
+import { SwarmSettings } from './swarm-settings.js'
 import { Thread } from './thread.js'
 import { Dialog, Mark, Spinner } from './ui.js'
+import { UsageView } from './usage.js'
 
-type View = 'board' | 'thread'
+type View = 'board' | 'thread' | 'usage'
 type Modal =
   | { kind: 'task' }
   | { kind: 'project' }
@@ -35,6 +38,7 @@ type Modal =
 const views = [
   { id: 'board', label: 'Board', icon: SquareKanban },
   { id: 'thread', label: 'Chat', icon: MessageSquare },
+  { id: 'usage', label: 'Usage', icon: ChartColumn },
 ] as const
 
 function ThemeButton() {
@@ -135,9 +139,10 @@ function Workspace({ state, offline }: { state: State; offline: boolean }) {
   const project = state.projects.find((item) => item.id === selected) ?? state.projects[0]
   const filter = state.profiles.some((profile) => profile.id === account) ? account : undefined
   const setup = !project || !state.profiles.length || (welcome && !state.tasks.length)
+  const stored = project ? remembered('view.' + project.id) : undefined
   const view: View =
     (project && picked[project.id]) ||
-    (project && remembered('view.' + project.id) === 'thread' ? 'thread' : 'board')
+    (stored === 'thread' || stored === 'usage' || stored === 'board' ? stored : 'board')
   const waiting = project ? onBoard(state, project.id).filter((task) => laneOf(task) === 'needs').length : 0
 
   const choose = useCallback((next: Project) => {
@@ -335,6 +340,7 @@ function Workspace({ state, offline }: { state: State; offline: boolean }) {
               />
             </label>
           )}
+          <SwarmSettings state={state} project={project} />
           <QueueButton paused={state.paused} />
         </header>
         {banner}
@@ -351,8 +357,10 @@ function Workspace({ state, offline }: { state: State; offline: boolean }) {
             onAddAccount={() => setModal({ kind: 'account' })}
             onChat={() => show('thread')}
           />
-        ) : (
+        ) : view === 'thread' ? (
           <Thread key={project.id} state={state} project={project} onFocus={open} />
+        ) : (
+          <UsageView key={project.id} state={state} project={project} onFocus={open} />
         )}
       </div>
 
@@ -380,20 +388,28 @@ function Workspace({ state, offline }: { state: State; offline: boolean }) {
         </button>
         <button
           type="button"
-          className="dock-new"
-          aria-label="New task"
-          onClick={() => setModal({ kind: 'task' })}
-        >
-          <Plus size={23} />
-        </button>
-        <button
-          type="button"
           aria-current={view === 'thread' ? 'page' : undefined}
           onClick={() => show('thread')}
         >
           <MessageSquare size={20} aria-hidden="true" />
           Chat
           {replying && <i className="tab-live" role="img" aria-label="Replies in progress" />}
+        </button>
+        <button
+          type="button"
+          aria-current={view === 'usage' ? 'page' : undefined}
+          onClick={() => show('usage')}
+        >
+          <ChartColumn size={20} aria-hidden="true" />
+          Usage
+        </button>
+        <button
+          type="button"
+          className="dock-new"
+          aria-label="New task"
+          onClick={() => setModal({ kind: 'task' })}
+        >
+          <Plus size={23} />
         </button>
       </nav>
 

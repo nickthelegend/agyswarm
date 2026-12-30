@@ -16,7 +16,8 @@ import type { Edition, Profile, Project } from '../src/model.js'
 import { call, useAction, useSwarm } from './api.js'
 import { BrowserLink, LINK_LIMIT, LINK_POLL, isGoogleLink } from './browser-link.js'
 import { DockerReady } from './docker-ready.js'
-import { RESTART, install, installState, onInstalled } from './health.js'
+import { RESTART, install, installState, onInstalled, useCliInstall } from './health.js'
+import { InstallProgress } from './install-progress.js'
 import { isReady, isSeparate } from './lib.js'
 import { PrivateConnect } from './private-connect.js'
 import { CopyLine, ModelField, Problem, Spinner } from './ui.js'
@@ -398,10 +399,14 @@ function CliConnect({ profile, demo, onLocal }: ConnectProps) {
   const begin = useCallback(() => prepare('install', install), [prepare])
   const retry = () =>
     void prepare('status', async () => {
-      if (!(await inspect())) return
+      // A sign-in already under way keeps its own result.
+      if (!(await inspect()) || polling) return
       reset()
       setFinished('quiet')
     })
+  const progress = useCliInstall(() => {
+    if (needsCli) retry()
+  })
   const login = (next: LoginMode) =>
     void run(next, async () => {
       reset()
@@ -570,6 +575,14 @@ function CliConnect({ profile, demo, onLocal }: ConnectProps) {
       />
     </>
   )
+
+  // A CLI that already works keeps its sign-in controls while another copy installs.
+  if (needsCli && !waiting && progress && !status?.ready)
+    return (
+      <div className="connect" data-testid="native-setup">
+        <InstallProgress progress={progress} name="Antigravity CLI" />
+      </div>
+    )
 
   const installing = preparing === 'install' || installed
   const missing = needsCli && status?.ready === false ? status : undefined

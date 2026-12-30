@@ -1,0 +1,416 @@
+/* Token usage view. Scoped under .uv so names never meet existing .usage. Theme
+   variables and controls come from style.css; this only lays out the dashboard. */
+.uv {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  container-type: inline-size;
+}
+.uv-inner {
+  overflow-wrap: anywhere;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 28px 24px 48px;
+}
+.uv-muted {
+  color: var(--muted);
+}
+
+/* Header: title, filters, export on one calm line */
+.uv-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+}
+.uv-head h1 {
+  flex: none;
+  margin-right: auto;
+  font-size: 24px;
+  font-weight: 620;
+  letter-spacing: -0.03em;
+}
+.uv-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.uv-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.uv-seg button {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-weight: 500;
+  text-align: center;
+  white-space: nowrap;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+.uv-seg button:hover {
+  color: var(--foreground);
+}
+.uv-seg button[aria-pressed='true'] {
+  background: var(--selected);
+  color: var(--foreground);
+}
+.uv-export {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  color: var(--foreground);
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background 0.15s;
+}
+.uv-export:hover {
+  background: var(--hover);
+}
+.uv-export svg {
+  color: var(--muted);
+}
+
+/* The one prominent number, with its exact components beside it */
+.uv-total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 24px 48px;
+  padding: 22px 0 24px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.uv-total-main {
+  max-width: 100%;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.uv-label {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.uv-big {
+  font: 550 clamp(34px, 7cqw, 52px) / 1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+  overflow-wrap: anywhere;
+}
+.uv-scope {
+  color: var(--muted);
+  font-size: 13px;
+}
+.uv-breakdown {
+  flex: 1;
+  min-width: 240px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: end;
+  gap: 14px 32px;
+}
+.uv-breakdown div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.uv-breakdown dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+.uv-breakdown dd {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+/* style.css .mono forces a tiny 13px; keep breakdown figures legible */
+.uv-breakdown .uv-num {
+  font-size: 16px;
+}
+.uv-num {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+.uv-na {
+  color: var(--muted);
+  font-style: italic;
+  font-size: 13px;
+}
+
+/* Coverage: honest count of what reported */
+.uv-cover {
+  margin-top: -8px;
+  color: var(--muted);
+}
+.uv-cover strong {
+  color: var(--foreground);
+  font-weight: 600;
+}
+.uv-partial {
+  color: var(--warn);
+}
+.uv-partial strong {
+  color: var(--warn);
+}
+
+/* Two breakdowns, side by side when there is room */
+.uv-panels {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 28px;
+}
+.uv-panel {
+  min-width: 0;
+}
+.uv-panel-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.uv-panel-head h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+.uv-panel-head span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.uv-none {
+  padding: 18px 0;
+  color: var(--muted);
+}
+.uv-list {
+  display: flex;
+  flex-direction: column;
+}
+.uv-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  padding: 13px 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+.uv-rowhead {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+button.uv-rowhead {
+  width: 100%;
+  border-radius: 6px;
+}
+.uv-link:hover .uv-name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.uv-nodot {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border: 1px dashed var(--line-strong);
+  border-radius: 6px;
+}
+.uv-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.uv-rowcount {
+  flex: none;
+  font-weight: 500;
+}
+.uv-rowcount .uv-num {
+  font-size: 15px;
+}
+.uv-track {
+  display: block;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--line);
+}
+.uv-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--thread, var(--soft));
+}
+.uv-fill.off {
+  background: repeating-linear-gradient(90deg, var(--line-strong) 0 3px, transparent 3px 6px);
+}
+.uv-rowfoot {
+  color: var(--muted);
+  font-size: 13px;
+}
+.uv-showall {
+  align-self: flex-start;
+  min-height: 36px;
+  margin-top: 4px;
+  color: var(--soft);
+  font-weight: 500;
+}
+.uv-showall:hover {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Empty state: filters stay, no export */
+.uv-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 56px 0;
+  border-top: 1px solid var(--line);
+}
+.uv-empty-title {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+/* Container-aware: the view reflows as the inspector eats its width */
+@container (min-width: 720px) {
+  .uv-panels {
+    grid-template-columns: 1fr 1fr;
+    gap: 40px;
+  }
+  /* Four figures in one row read as an intentional stat strip, not a far-right stack */
+  .uv-breakdown {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* Header reflow follows the view's own width, not the viewport: export rides
+   beside the heading, filters take the full row below, even when the inspector
+   narrows the stage. */
+@container (max-width: 860px) {
+  .uv-head h1 {
+    margin-right: auto;
+    font-size: 22px;
+  }
+  .uv-export {
+    order: 1;
+  }
+  .uv-controls {
+    order: 2;
+    width: 100%;
+  }
+  .uv-seg {
+    flex: 1;
+  }
+}
+
+/* Phone frame: tighter gutters, stacked total, larger touch targets */
+@media (max-width: 860px) {
+  .uv-inner {
+    gap: 20px;
+    padding: 18px 16px calc(32px + env(safe-area-inset-bottom));
+  }
+  .uv-export {
+    min-height: 44px;
+  }
+  .uv-seg button {
+    flex: 1;
+    min-height: 44px;
+  }
+  /* Number gets its own line, then a compact 2×2 of figures underneath */
+  .uv-total {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 18px;
+  }
+  .uv-breakdown {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px 24px;
+  }
+  button.uv-rowhead,
+  .uv-showall {
+    min-height: 44px;
+  }
+}
+@media (max-width: 860px) {
+  .shell .dock {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+    gap: 4px;
+  }
+  .shell .dock .dock-new {
+    width: 56px;
+  }
+
+  .shell .topbar > .icon-button {
+    width: 44px;
+    margin-left: auto;
+  }
+  .shell .topbar .search + .icon-button {
+    margin-left: 0;
+  }
+  .shell .topbar > .queue:nth-last-child(1):not(.search + .queue) {
+    margin-left: 0;
+  }
+
+  .shell .project-switch {
+    min-width: 0;
+  }
+  .shell .topbar > .queue,
+  .shell .topbar > .icon-button,
+  .shell .topbar .search {
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 440px) {
+  .shell .topbar .search {
+    max-width: min(176px, 34vw);
+  }
+}
+
+@media (max-width: 390px) {
+  .shell .topbar {
+    gap: 4px;
+  }
+}
+
+/* Light theme: the current project's running count sat at 4.4:1; darken it. */
+:root[data-theme='light'] .projects [aria-current='true'] .project-counts .running {
+  color: color-mix(in srgb, var(--thread-ink) 92%, black);
+}
+
+/* Use the same compact toolbar when the inspector takes 368px. */
+@media (min-width: 1241px) and (max-width: 1448px) {
+  .shell.inspecting .queue span {
+    display: none;
+  }
+  .shell.inspecting .queue {
+    width: 36px;
+    padding: 0;
+  }
+  .shell.inspecting .search {
+    width: 180px;
+  }
+}

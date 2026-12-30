@@ -1,0 +1,92 @@
+/* Toolbar button. Neutral dot, because the thread colour means something is running. */
+.swarm-settings-icon {
+  position: relative;
+  display: block;
+}
+.swarm-settings-icon i {
+  position: absolute;
+  top: -3px;
+  right: -4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--foreground);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.icon-button:hover .swarm-settings-icon i {
+  box-shadow: 0 0 0 2px var(--hover);
+}
+
+/* Dialog */
+.swarm-settings-head,
+.swarm-settings-count {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+}
+.swarm-settings-head label {
+  flex: none;
+}
+.swarm-settings-head span {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.swarm-settings textarea {
+  display: block;
+  height: 168px;
+  min-height: 96px;
+  max-height: 40dvh;
+  padding: 10px 12px;
+  line-height: 1.5;
+  resize: vertical;
+}
+/* Holds its height, so nothing moves when Clear comes and goes. */
+.swarm-settings-count {
+  align-items: center;
+  min-height: 32px;
+  margin: -3px 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.swarm-settings-help {
+  color: var(--muted);
+  font-size: 13px;
+}
+.swarm-settings-workers {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.swarm-settings select:disabled {
+  opacity: 0.6;
+}
+.swarm-settings .actions {
+  justify-content: flex-end;
+}
+.swarm-settings .button[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+@media (max-width: 860px) {
+  .swarm-settings textarea {
+    height: 144px;
+  }
+  .swarm-settings-count {
+    min-height: 44px;
+    margin: -7px 0;
+  }
+  .swarm-settings-count .text-button {
+    justify-content: flex-end;
+    min-width: 44px;
+  }
+  .swarm-settings .actions .button {
+    flex: 1;
+  }
+}

@@ -9,6 +9,7 @@ import { join, dirname } from 'node:path'
 import { promisify } from 'node:util'
 import { pipeline } from 'node:stream/promises'
 import { dockerStatus } from './docker-health.js'
+import type { State } from './model.js'
 import { agyBin } from './agy.js'
 const exec = promisify(execFile)
 export const version = '1.6.4'
@@ -49,9 +50,80 @@ export function managedPath(root: string) {
     process.platform === 'win32' ? 'agy.exe' : 'agy',
   )
 }
-// The download is over 300 MB, so only a stalled transfer is given up on. A
-// limit on the total time would make installation impossible on slow links.
-export async function installCli(root: string, stallMs = 60_000) {
+type Progress = NonNullable<State['cliInstall']>
+type InstallOptions = { signal?: AbortSignal; onProgress?: (progress: Progress) => void }
+
+// Time out only an idle connection. A slow download can take as long as it
+// needs, and a cancel request must interrupt both fetch and writing the file.
+async function download(
+  file: string,
+  payload: string,
+  stallMs: number,
+  { signal, onProgress }: InstallOptions,
+) {
+  const transfer = new AbortController()
+  const cancel = () => transfer.abort(new Error('CLI download canceled.'))
+  const timer = setTimeout(() => {
+    transfer.abort(new Error('CLI download stalled. Check your internet connection and try again.'))
+  }, stallMs)
+  signal?.addEventListener('abort', cancel, { once: true })
+  try {
+    if (signal?.aborted) cancel()
+    transfer.signal.throwIfAborted()
+    const reply = await fetch(source + file, { redirect: 'error', signal: transfer.signal })
+    if (!reply.ok || !reply.body) {
+      await reply.body?.cancel()
+      throw new Error('CLI download failed (HTTP ' + reply.status + ').')
+    }
+    // fetch transparently expands content encodings. In that case the header
+    // describes different bytes and must not drive a percentage or length check.
+    const length = Number(reply.headers.get('content-length'))
+    const encoding = reply.headers.get('content-encoding')
+    const total =
+      (!encoding || encoding === 'identity') && Number.isSafeInteger(length) && length > 0
+        ? length
+        : undefined
+    const digest = createHash('sha512')
+    let received = 0
+    const started = performance.now()
+    let lastUpdate = 0
+    if (total) onProgress?.({ phase: 'downloading', received, total })
+    transfer.signal.throwIfAborted()
+    await pipeline(
+      reply.body,
+      async function* (stream) {
+        for await (const chunk of stream) {
+          if (!chunk.byteLength) continue
+          timer.refresh()
+          digest.update(chunk)
+          received += chunk.byteLength
+          if (onProgress) {
+            const now = performance.now()
+            if (!lastUpdate || now - lastUpdate >= 250 || received === total) {
+              const elapsed = now - started
+              const bytesPerSecond = elapsed >= 250 ? (received * 1000) / elapsed : undefined
+              onProgress({ phase: 'downloading', received, total, bytesPerSecond })
+              lastUpdate = now
+            }
+          }
+          yield chunk
+        }
+      },
+      createWriteStream(payload, { flags: 'wx', mode: 0o600 }),
+      { signal: transfer.signal },
+    )
+    transfer.signal.throwIfAborted()
+    if (total && received !== total) throw new Error('Incomplete CLI download. Nothing installed.')
+    return { received, total, digest }
+  } catch (error) {
+    throw transfer.signal.aborted ? transfer.signal.reason : error
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', cancel)
+  }
+}
+
+export async function installCli(root: string, stallMs = 60_000, options: InstallOptions = {}) {
   const target = managedPath(root)
   const spec = binaries[process.platform + '-' + process.arch]
   if (!spec)
@@ -63,37 +135,16 @@ export async function installCli(root: string, stallMs = 60_000) {
     return
   }
   const [file, expected] = spec
+  options.onProgress?.({ phase: 'downloading', received: 0 })
   await mkdir(dirname(target), { recursive: true, mode: 0o700 })
   const temp = await mkdtemp(join(dirname(target), 'install-'))
-  const stalled = new AbortController()
-  let timer: NodeJS.Timeout | undefined
-  const progressed = () => {
-    clearTimeout(timer)
-    timer = setTimeout(() => {
-      stalled.abort(new Error('CLI download stalled. Check your internet connection and try again.'))
-    }, stallMs)
-  }
   try {
     console.log('Downloading Antigravity CLI ' + version + ' from Google for AgySwarm only.')
-    progressed()
-    const reply = await fetch(source + file, { redirect: 'error', signal: stalled.signal })
-    if (!reply.ok || !reply.body) throw new Error('CLI download failed (HTTP ' + reply.status + ').')
     const payload = join(temp, 'download')
-    const digest = createHash('sha512')
-    await pipeline(
-      reply.body,
-      async function* (stream) {
-        for await (const chunk of stream) {
-          progressed()
-          digest.update(chunk)
-          yield chunk
-        }
-      },
-      createWriteStream(payload, { flags: 'wx', mode: 0o600 }),
-      { signal: stalled.signal },
-    )
-    clearTimeout(timer)
+    const { received, total, digest } = await download(file, payload, stallMs, options)
+    options.onProgress?.({ phase: 'verifying', received, total })
     if (digest.digest('hex') !== expected) throw new Error('CLI checksum mismatch. Nothing installed.')
+    options.onProgress?.({ phase: 'installing', received, total })
     let binary = payload
     if (file.endsWith('.tar.gz')) {
       await exec('/usr/bin/tar', ['-xzf', payload, '-C', temp, 'antigravity'])
@@ -102,11 +153,8 @@ export async function installCli(root: string, stallMs = 60_000) {
     await chmod(binary, 0o700)
     await rename(binary, target)
     console.log('Verified and installed at ' + target)
-  } catch (error) {
-    throw stalled.signal.aborted ? stalled.signal.reason : error
   } finally {
-    clearTimeout(timer)
-    await rm(temp, { recursive: true, force: true })
+    await rm(temp, { recursive: true, force: true, maxRetries: 3 })
   }
 }
 

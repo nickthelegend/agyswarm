@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, unlinkS
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { userPattern } from './windows.js'
-import type { State } from './model.js'
+import { isParallelLimit, type State } from './model.js'
 export const dataDir = resolve(process.env.AGYSWARM_HOME || join(homedir(), '.agyswarm'))
 export const profileDir = (root: string, id: string) => join(root, 'profiles', id)
 export const emptyState = (): State => ({
@@ -33,16 +33,27 @@ export function load(root: string): State {
     state.profiles.filter((p) => p.runner === 'native').length > 1 ||
     new Set(state.profiles.map((p) => p.id)).size !== state.profiles.length ||
     !Array.isArray(state.tasks) ||
-    !Array.isArray(state.projects)
+    !Array.isArray(state.projects) ||
+    state.projects.some(
+      (p) =>
+        !p ||
+        (p.instructions !== undefined &&
+          (typeof p.instructions !== 'string' ||
+            p.instructions.length > 4000 ||
+            p.instructions.includes('\0'))),
+    ) ||
+    (state.maxParallel !== undefined && !isParallelLimit(state.maxParallel))
   )
     throw new Error('Unexpected state file. Check ' + file)
+  delete state.cliInstall
   return state
 }
 export function save(root: string, state: State) {
   if (state.demo) return
   mkdirSync(root, { recursive: true, mode: 0o700 })
   const file = join(root, 'state.json')
-  writeFileSync(file + '.tmp', JSON.stringify(state), { mode: 0o600 })
+  const { cliInstall, ...stored } = state
+  writeFileSync(file + '.tmp', JSON.stringify(stored), { mode: 0o600 })
   renameSync(file + '.tmp', file)
 }
 export function lock(root: string, name = 'server') {

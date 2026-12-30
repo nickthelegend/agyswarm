@@ -4,7 +4,9 @@ A local development board and shared conversation for Google Antigravity CLI. Ch
 
 AgySwarm is an independent MIT-licensed derivative of [Loom](https://github.com/nickthelegend/loom). Its only agent runtime is the official `agy` CLI.
 
-## Download AgySwarm v0.5.0
+**New in v0.6.0** · [Usage reports and CSV export](#usage-and-privacy) · [Project instructions and parallel workers](#swarm-settings) · [Download progress and cancellation](#check-this-computer)
+
+## Download AgySwarm v0.6.0
 
 **Multiple Google accounts on Windows?** Install **Windows Standalone**. Choose **Windows profile** for each worker. Each one runs under its own standard local user without a VM, Docker, WSL or Lima. [Sign in from the app](#sign-in-on-windows).
 
@@ -16,13 +18,13 @@ Pick one Windows edition for your processor. All three include the same board an
 
 | System and edition | Intel / AMD x64 | ARM64 |
 | --- | --- | --- |
-| Windows Standalone | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.5.0/AgySwarm-0.5.0-win-x64-standalone-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.5.0/AgySwarm-0.5.0-win-x64-standalone.zip) | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.5.0/AgySwarm-0.5.0-win-arm64-standalone-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.5.0/AgySwarm-0.5.0-win-arm64-standalone.zip) |
-| Windows WSL | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.5.0/AgySwarm-0.5.0-win-x64-wsl-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.5.0/AgySwarm-0.5.0-win-x64-wsl.zip) | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.5.0/AgySwarm-0.5.0-win-arm64-wsl-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.5.0/AgySwarm-0.5.0-win-arm64-wsl.zip) |
-| Windows Docker | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.5.0/AgySwarm-0.5.0-win-x64-docker-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.5.0/AgySwarm-0.5.0-win-x64-docker.zip) | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.5.0/AgySwarm-0.5.0-win-arm64-docker-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.5.0/AgySwarm-0.5.0-win-arm64-docker.zip) |
-| macOS 13.5+ | [DMG](https://github.com/nickthelegend/agyswarm/releases/download/v0.5.0/AgySwarm-0.5.0-darwin-x64.dmg) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.5.0/AgySwarm-0.5.0-darwin-x64.zip) | [DMG](https://github.com/nickthelegend/agyswarm/releases/download/v0.5.0/AgySwarm-0.5.0-darwin-arm64.dmg) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.5.0/AgySwarm-0.5.0-darwin-arm64.zip) |
-| Linux (glibc) | [DEB](https://github.com/nickthelegend/agyswarm/releases/download/v0.5.0/AgySwarm-0.5.0-linux-x64.deb) · [RPM](https://github.com/nickthelegend/agyswarm/releases/download/v0.5.0/AgySwarm-0.5.0-linux-x64.rpm) · [tar.gz](https://github.com/nickthelegend/agyswarm/releases/download/v0.5.0/AgySwarm-0.5.0-linux-x64.tar.gz) | [DEB](https://github.com/nickthelegend/agyswarm/releases/download/v0.5.0/AgySwarm-0.5.0-linux-arm64.deb) · [RPM](https://github.com/nickthelegend/agyswarm/releases/download/v0.5.0/AgySwarm-0.5.0-linux-arm64.rpm) · [tar.gz](https://github.com/nickthelegend/agyswarm/releases/download/v0.5.0/AgySwarm-0.5.0-linux-arm64.tar.gz) |
+| Windows Standalone | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.6.0/AgySwarm-0.6.0-win-x64-standalone-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.6.0/AgySwarm-0.6.0-win-x64-standalone.zip) | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.6.0/AgySwarm-0.6.0-win-arm64-standalone-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.6.0/AgySwarm-0.6.0-win-arm64-standalone.zip) |
+| Windows WSL | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.6.0/AgySwarm-0.6.0-win-x64-wsl-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.6.0/AgySwarm-0.6.0-win-x64-wsl.zip) | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.6.0/AgySwarm-0.6.0-win-arm64-wsl-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.6.0/AgySwarm-0.6.0-win-arm64-wsl.zip) |
+| Windows Docker | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.6.0/AgySwarm-0.6.0-win-x64-docker-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.6.0/AgySwarm-0.6.0-win-x64-docker.zip) | [Setup EXE](https://github.com/nickthelegend/agyswarm/releases/download/v0.6.0/AgySwarm-0.6.0-win-arm64-docker-Setup.exe) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.6.0/AgySwarm-0.6.0-win-arm64-docker.zip) |
+| macOS 13.5+ | [DMG](https://github.com/nickthelegend/agyswarm/releases/download/v0.6.0/AgySwarm-0.6.0-darwin-x64.dmg) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.6.0/AgySwarm-0.6.0-darwin-x64.zip) | [DMG](https://github.com/nickthelegend/agyswarm/releases/download/v0.6.0/AgySwarm-0.6.0-darwin-arm64.dmg) · [ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.6.0/AgySwarm-0.6.0-darwin-arm64.zip) |
+| Linux (glibc) | [DEB](https://github.com/nickthelegend/agyswarm/releases/download/v0.6.0/AgySwarm-0.6.0-linux-x64.deb) · [RPM](https://github.com/nickthelegend/agyswarm/releases/download/v0.6.0/AgySwarm-0.6.0-linux-x64.rpm) · [tar.gz](https://github.com/nickthelegend/agyswarm/releases/download/v0.6.0/AgySwarm-0.6.0-linux-x64.tar.gz) | [DEB](https://github.com/nickthelegend/agyswarm/releases/download/v0.6.0/AgySwarm-0.6.0-linux-arm64.deb) · [RPM](https://github.com/nickthelegend/agyswarm/releases/download/v0.6.0/AgySwarm-0.6.0-linux-arm64.rpm) · [tar.gz](https://github.com/nickthelegend/agyswarm/releases/download/v0.6.0/AgySwarm-0.6.0-linux-arm64.tar.gz) |
 
-[SHA256SUMS](https://github.com/nickthelegend/agyswarm/releases/download/v0.5.0/SHA256SUMS) · [Source ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.5.0/AgySwarm-0.5.0-source.zip) · [npm tarball](https://github.com/nickthelegend/agyswarm/releases/download/v0.5.0/agyswarm-0.5.0.tgz)
+[SHA256SUMS](https://github.com/nickthelegend/agyswarm/releases/download/v0.6.0/SHA256SUMS) · [Source ZIP](https://github.com/nickthelegend/agyswarm/releases/download/v0.6.0/AgySwarm-0.6.0-source.zip) · [npm tarball](https://github.com/nickthelegend/agyswarm/releases/download/v0.6.0/agyswarm-0.6.0.tgz)
 
 [All releases](https://github.com/nickthelegend/agyswarm/releases) · [Setup instructions](#first-run) · [Upgrade or change editions](#upgrading)
 
@@ -82,6 +84,8 @@ The offline demo uses simulated sessions, diffs and counters. It never opens a r
 ## Check this computer
 
 Choose **System check** on the welcome screen or in the sidebar to test Git, Antigravity CLI and Docker. The checks run locally when you open the dialog or click **Check again**. A demo check shows simulated results. If the native CLI is missing or only supports terminal sign-in, **Install for AgySwarm only** asks for confirmation before downloading. The in-app installer activates this copy immediately unless you have an explicit CLI override. Docker is optional, including for multiple accounts.
+
+The CLI download shows bytes received, speed and a percentage when Google supplies the size. You can close the dialog while the download continues. **Cancel download** removes the partial file. Retry starts from the beginning. Once verification or installation starts, let it finish. Slow connections can take as long as needed while data is arriving. After 60 seconds without data the installer reports a stall.
 
 ## Connect accounts
 
@@ -148,6 +152,13 @@ Tasks start from committed HEAD. Uncommitted and ignored project files, local de
 
 Inspect binary files and large patches in the checkout. The inline preview is capped at 64,000 bytes. Applying a task can include more than the displayed excerpt. Native cleanup removes only clean worktrees and retains branches. Private and Docker clones remain for manual review and cleanup. Stop a container when finished to lock its keyring. Closing the browser or server alone leaves it running.
 
+## Swarm settings
+
+Open **Swarm settings** in the top bar. These settings are stored locally and take effect when a worker starts its next turn.
+
+- **Project instructions** apply to every worker in the selected project. For example, enter “Use pnpm and run pnpm test before handing off changes.” The app sends up to 4,000 characters to the CLI for tasks, planning and chat, even when **Share context** is off. Keep secrets out of this field. Changing or clearing the instructions starts fresh CLI conversations for subsequent turns and preserves the visible history and checkouts.
+- **Parallel workers** limits how many turns can run at once across **all projects**. Choose 1 to work sequentially, 2–32 for a cap, or **Automatic** to keep the default scheduling rules. Reducing the limit lets in-progress turns finish. Each account still runs one turn at a time, and the optional Standalone VM still runs at most two.
+
 ## Manage the queue
 
 - Open the worker’s details and select **Pause**. A running turn finishes. Later work waits while other workers continue. Select **Resume** to dispatch waiting work. A paused global queue still takes precedence.
@@ -168,6 +179,12 @@ Inspect binary files and large patches in the checkout. The inline preview is ca
 - Press **N** for a new task, **P** to open a project and **/** to search the board. In chat, Enter sends and Shift+Enter adds a new line.
 
 ## Usage and privacy
+
+Open **Usage** to compare workers and models for the current project or all projects. The 24-hour and 7-day windows use each turn’s start time. All-time totals cover saved history. Running, failed and retried turns can all contribute. Queued turns that never started are excluded.
+
+![Usage by worker and model for a simulated project](docs/usage.png)
+
+**Export CSV** saves the selected range with a row per project, worker and model. It includes names and token counters. It omits file paths, prompts, responses, instructions and sign-in data. Check the names before sharing. **Reported** counts turns with a total or both input and output counts. A blank counter means unavailable. A zero is a reported value.
 
 - Token totals come from [CLI streaming results](https://antigravity.google/docs/cli/headless/). Interim step counts are replaced by the final result. Cached and thinking tokens are breakdowns. Missing counters are unavailable. Only turns launched here contribute to the totals.
 - **Quota** shows the last provider report from `agy usage` or the older `agy --print /usage`. The optional plan name is your label. [Quota availability](https://antigravity.google/docs/cli/commands/usage/) depends on the account and version. Limits can be per model group and time window. There is no conversion from tokens to subscription balance.
@@ -200,7 +217,7 @@ npm pack
 
 Run `bash docker/smoke.sh` on a Docker-enabled Linux or macOS machine to exercise disposable workers.
 
-Run `npm run portable` on a Mac or Linux host with curl, tar, unzip, zip Go 1.26.2+ and NSIS 3.08+ (`makensis`) to create ten ZIPs in `release/`. Windows needs NSIS for the desktop launcher. Each Windows architecture produces three ZIPs. The two Linux ZIPs are intermediate files for the Linux packaging script. The build verifies the pinned Node.js downloads against their checksums. To build a single target, use `npm run portable -- --target win-x64` or substitute another OS and architecture.
+Run `npm run portable` on a Mac or Linux host with curl, tar, unzip, zip, Go 1.26.2+ and NSIS 3.08+ (`makensis`) to create ten ZIPs in `release/`. Windows needs NSIS for the desktop launcher. Each Windows architecture produces three ZIPs. The two Linux ZIPs are intermediate files for the Linux packaging script. The build verifies the pinned Node.js downloads against their checksums. To build a single target, use `npm run portable -- --target win-x64` or substitute another OS and architecture.
 
 The [Desktop installers workflow](.github/workflows/release.yml) builds and tests the packages. When creating a draft release from main, it checks all 24 filenames and adds `SHA256SUMS`. The packaging scripts are `bash scripts/windows.sh` (Ubuntu with NSIS), `bash scripts/macos.sh` (Mac with Xcode command-line tools) and `bash scripts/linux.sh` (Ubuntu with the tools listed in that file). Each accepts an optional architecture, `x64` or `arm64`. The test suite uses temporary repositories and controlled CLI fixtures. No Google subscription is needed for tests.
 

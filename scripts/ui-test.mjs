@@ -9,6 +9,9 @@ import { serve } from '../dist/src/server.js'
 import { Engine } from '../dist/src/engine.js'
 import { sampleState } from '../dist/src/demo.js'
 import { emptyState } from '../dist/src/storage.js'
+import { testUsage } from './usage-test.mjs'
+import { testSettings } from './settings-test.mjs'
+import { testInstall } from './install-test.mjs'
 const shots = process.env.AGYSWARM_SHOTS
 if (shots) mkdirSync(shots, { recursive: true })
 const browser = await chromium.launch(existsSync(chromium.executablePath()) ? {} : { channel: 'chrome' })
@@ -375,6 +378,9 @@ async function visit(width, data, scenario) {
 }
 try {
   for (const width of [390, 1440]) {
+    await visit(width, sampleState(), testSettings)
+    await visit(width, sampleState(), testUsage)
+    await visit(width, emptyState(), testInstall)
     await visit(width, { ...emptyState(), desktop: true, edition: 'standalone' }, windowsProfiles)
     await visit(
       width,

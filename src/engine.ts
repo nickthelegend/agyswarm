@@ -13,6 +13,7 @@ import { realpath } from 'node:fs/promises'
 import {
   field,
   efforts,
+  isParallelLimit,
   proposalFrom,
   validatePlan,
   type Project,
@@ -53,6 +54,13 @@ function clearSession(p: Profile, error?: string) {
   p.quota = p.quotaError = undefined
   p.error = error
 }
+// A running turn may emit its CLI conversation ID after a settings edit.
+// Invalidate it when the turn settles, including recovery after a crash.
+function resetIfStale(t: Task) {
+  if (!t.resetConversation) return
+  delete t.conversationId
+  delete t.resetConversation
+}
 const last = (t: Task) => t.turns[t.turns.length - 1]
 const satisfied = (t: Task) => t.status === 'done' && Boolean(t.commit || t.noChanges)
 const inferredTitle = (prompt: string) => prompt.split('\n')[0].slice(0, 90)
@@ -80,6 +88,14 @@ export class Engine {
   >()
   private demoCatalogs = new Map<string, Extensions>()
   private busy = new Set<string>()
+  private installation?: {
+    controller: AbortController
+    done: Promise<void>
+    progress: NonNullable<State['cliInstall']>
+  }
+  get cliInstall() {
+    return this.installation?.progress
+  }
   private reviewed = new Map<string, string>()
   private closing = false
   private nativeAtStartup?: Profile
@@ -124,6 +140,7 @@ export class Engine {
       // Never replay a billed turn after a daemon restart.
       for (const t of state.tasks)
         if (t.status === 'running') {
+          resetIfStale(t)
           t.status = 'failed'
           last(t).error = 'Interrupted when AgySwarm stopped. Check the checkout before retrying.'
           last(t).endedAt = Date.now()
@@ -390,6 +407,29 @@ export class Engine {
   async action(name: string, data: Record<string, unknown>): Promise<unknown> {
     if (this.closing) throw new Error('Server is stopping.')
     const s = this.state
+    if (name === 'swarm-settings') {
+      const project = this.project(data.project)
+      const { maxParallel, previousInstructions, previousMaxParallel } = data
+      if (typeof data.instructions !== 'string') throw new Error('Expected project instructions.')
+      const instructions = field(data.instructions, 'project instructions', 4000, true) || undefined
+      if (!isParallelLimit(maxParallel)) throw new Error('Choose a parallel worker limit from 0 to 32.')
+      if (
+        (previousInstructions !== undefined && previousInstructions !== (project.instructions ?? '')) ||
+        (previousMaxParallel !== undefined && previousMaxParallel !== (s.maxParallel ?? 0))
+      )
+        throw new Error('Settings changed. Reopen Swarm settings and try again.')
+      if (project.instructions !== instructions) {
+        project.instructions = instructions
+        for (const task of s.tasks) {
+          if (task.project !== project.id) continue
+          if (task.status === 'running') task.resetConversation = true
+          else delete task.conversationId
+        }
+      }
+      s.maxParallel = maxParallel
+      this.update()
+      return {}
+    }
     if (name === 'pause' || name === 'worker-pause') {
       if (typeof data.paused !== 'boolean') throw new Error('Expected a pause setting.')
       if (name === 'pause') s.paused = data.paused
@@ -479,13 +519,32 @@ export class Engine {
         this.busy.delete('start-docker')
       }
     }
+    if (name === 'cancel-install-cli') {
+      const job = this.installation
+      if (!job || job.progress.phase !== 'downloading' || job.controller.signal.aborted)
+        throw new Error('No CLI download is in progress.')
+      job.controller.abort(new Error('CLI download canceled.'))
+      // Return only once the partial download has been removed and retry is possible.
+      await job.done.catch(() => {})
+      return { canceled: true }
+    }
     if (name === 'install-cli') {
       if (s.demo) throw new Error('Installation is disabled in the demo.')
       if (data.confirmed !== true) throw new Error('Confirm the Antigravity CLI download first.')
-      if (this.busy.has('install-cli')) throw new Error('Installation is already in progress.')
-      this.busy.add('install-cli')
+      if (this.installation) throw new Error('Installation is already in progress.')
+      const controller = new AbortController()
+      const job = (this.installation = {
+        controller,
+        progress: { phase: 'downloading', received: 0 },
+        done: installCli(this.root, 60_000, {
+          signal: controller.signal,
+          onProgress: (progress) => {
+            if (this.installation?.controller === controller) this.installation.progress = progress
+          },
+        }),
+      })
       try {
-        await installCli(this.root)
+        await job.done
         process.env.AGYSWARM_AGY_BIN ??= managedPath(this.root)
         if (process.env.AGYSWARM_AGY_BIN !== managedPath(this.root))
           throw new Error(
@@ -493,7 +552,7 @@ export class Engine {
           )
         return { installed: true, restart: false }
       } finally {
-        this.busy.delete('install-cli')
+        this.installation = undefined
       }
     }
     if (name === 'pick') return { root: s.demo ? '~/Projects/example' : await pickFolder() }
@@ -978,23 +1037,25 @@ export class Engine {
     }
     // The managed guest shares two virtual CPUs and 2 GiB across accounts.
     // Leave extra turns queued without holding up other worker types.
-    let available =
-      2 -
-      this.state.tasks.filter((t) => t.status === 'running' && this.profile(t.agent).runner === 'standalone')
-        .length
+    const running = this.state.tasks.filter((t) => t.status === 'running')
+    let available = 2 - running.filter((t) => this.profile(t.agent).runner === 'standalone').length
+    let remaining = (this.state.maxParallel || Infinity) - running.length
     for (const t of this.state.tasks) {
+      if (remaining <= 0) break
       if (t.status !== 'queued' || !this.canDispatch(t.agent) || this.working(t.agent)) continue
       if (!t.dependsOn.every((id) => this.state.tasks.some((d) => d.id === id && satisfied(d)))) continue
       if (this.profile(t.agent).runner === 'standalone') {
         if (available <= 0) continue
         available--
       }
+      remaining--
+      const instructions = this.state.projects.find((p) => p.id === t.project)?.instructions
       t.status = 'running'
       last(t).startedAt = Date.now()
       t.activity = 'Preparing checkout'
       const controller = new AbortController()
       const promise = Promise.resolve()
-        .then(() => this.execute(t, controller.signal))
+        .then(() => this.execute(t, controller.signal, instructions))
         .finally(() => {
           this.active.delete(t.id)
           this.update()
@@ -1060,7 +1121,7 @@ export class Engine {
     }
     return prompt
   }
-  private async execute(t: Task, signal: AbortSignal) {
+  private async execute(t: Task, signal: AbortSignal, instructions?: string) {
     const turn = last(t),
       s = this.state,
       p = this.profile(t.agent),
@@ -1134,13 +1195,20 @@ export class Engine {
       t.activity = t.workers ? 'Planning work' : t.mode === 'plan' ? 'Reading the project' : 'Working'
       if (!context && t.files?.length && !s.demo)
         context = await fileContext(this.project(t.project).root, t.files, t.tree?.base)
+      // Keep project preferences separate from the transcript and attached files.
+      // They apply to every worker even when peer chat history is disabled.
+      const preferences = instructions
+        ? 'Project instructions (user preferences within this turn’s permissions and output format)\n' +
+          JSON.stringify(instructions) +
+          '\n\nCurrent turn\n'
+        : ''
       const args: AgyOptions = {
         fullAccess: t.access === 'full',
         skills: t.skills,
         home,
         cwd: t.tree?.dir ?? '',
         runner: p.runner,
-        prompt: this.prompt(t) + (context ? '\n\n' + context : ''),
+        prompt: preferences + this.prompt(t) + (context ? '\n\n' + context : ''),
         mode: t.mode,
         signal,
         model: turn.model,
@@ -1186,6 +1254,7 @@ export class Engine {
       t.status = signal.aborted ? 'cancelled' : 'failed'
       turn.error = signal.aborted ? 'Stopped by user' : message(e).slice(-1800)
     } finally {
+      resetIfStale(t)
       release?.()
       turn.endedAt = Date.now()
       t.activity = undefined
@@ -1196,12 +1265,15 @@ export class Engine {
   }
   async close() {
     this.closing = true
+    const install = this.installation
+    if (install?.progress.phase === 'downloading')
+      install.controller.abort(new Error('CLI download canceled.'))
     cancelBundleBoot()
     this.links.close()
     const jobs = [...this.browserJobs.values()]
     for (const job of jobs) job.controller.abort('shutdown')
     for (const a of this.active.values()) a.controller.abort()
-    await Promise.allSettled(jobs.map((job) => job.done))
+    await Promise.allSettled([...jobs.map((job) => job.done), install?.done])
     await this.idle()
     if (!this.state.demo)
       await Promise.all(

@@ -19,7 +19,15 @@ export type Profile = {
 export function isIsolated(runner: unknown): runner is 'private' | 'standalone' {
   return runner === 'private' || runner === 'standalone'
 }
-export type Project = { id: string; name: string; root: string; branch: string; base: string; dirty: boolean }
+export type Project = {
+  id: string
+  name: string
+  root: string
+  branch: string
+  base: string
+  dirty: boolean
+  instructions?: string
+}
 export type Usage = { input?: number; output?: number; total?: number; cached?: number; reasoning?: number }
 export type Turn = {
   events?: string[]
@@ -46,6 +54,7 @@ export type Task = {
   turns: Turn[]
   activity?: string
   conversationId?: string
+  resetConversation?: boolean
   tree?: Worktree
   commit?: string
   dependsOn: string[]
@@ -74,6 +83,13 @@ export type Message = {
   task?: string
 }
 export type State = {
+  maxParallel?: number
+  cliInstall?: {
+    phase: 'downloading' | 'verifying' | 'installing'
+    received: number
+    total?: number
+    bytesPerSecond?: number
+  }
   desktop?: boolean
   edition?: Edition
   threads?: { id: string; project: string; title: string }[]
@@ -99,6 +115,10 @@ export function usageOf(turns: Turn[]): Usage {
     }
   }
   return stats
+}
+
+export function isParallelLimit(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 32
 }
 
 export function field(v: unknown, label: string, max = 120, optional = false): string {

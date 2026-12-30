@@ -48,6 +48,9 @@
   margin-top: 2px;
   color: var(--muted);
 }
+.health-tool.active > svg {
+  color: var(--thread);
+}
 .health-tool.ready > svg {
   color: var(--ok);
 }
@@ -114,9 +117,83 @@
   gap: 12px;
   margin-top: 12px;
 }
-.health .button[aria-disabled='true'] {
+.health .button[aria-disabled='true'],
+.cli-progress .button[aria-disabled='true'] {
   cursor: default;
   opacity: 0.6;
+}
+
+/* A running CLI install, shared by System check and worker setup. */
+.cli-progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.cli-progress:focus {
+  outline: none;
+}
+.health-tool .cli-progress {
+  margin-top: 10px;
+}
+.cli-progress-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.cli-progress-head b {
+  min-width: 0;
+  font-weight: 550;
+}
+.cli-progress-bar {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--line-strong);
+}
+.cli-progress-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--thread);
+  transition: width 0.3s ease-out;
+}
+.cli-progress-bar.unknown i {
+  width: 35%;
+  animation: cli-progress-pass 1.6s ease-in-out infinite;
+}
+.cli-progress-stats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 8px;
+  color: var(--muted);
+}
+.cli-progress-stats + .cli-progress-stats {
+  margin-top: -6px;
+}
+.cli-progress .actions {
+  margin-top: 4px;
+}
+@keyframes cli-progress-pass {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(286%);
+  }
+}
+/* A still segment would read as a real amount, so the whole bar is tinted instead. */
+@media (prefers-reduced-motion: reduce) {
+  .cli-progress-bar i {
+    transition: none;
+  }
+  .cli-progress-bar.unknown i {
+    width: 100%;
+    animation: none;
+    opacity: 0.45;
+  }
 }
 .health-foot {
   display: flex;

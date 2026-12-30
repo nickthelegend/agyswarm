@@ -2,7 +2,9 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, CircleAlert, CircleDashed, Download, MonitorCheck, Power, RefreshCw } from 'lucide-react'
 import type { Edition, Profile } from '../src/model.js'
-import { call, notify, useAction } from './api.js'
+import { call, notify, useAction, useSwarm } from './api.js'
+import { InstallProgress } from './install-progress.js'
+import type { CliInstall } from './install-progress.js'
 import { editionLabel, isSeparate } from './lib.js'
 import { CopyLine, Dialog, Problem, Spinner } from './ui.js'
 import './health.css'
@@ -44,6 +46,22 @@ export function install(): Promise<Installed> {
       installing = undefined
     })
   return installing
+}
+
+/**
+ * The running install, whichever tab started it. `onEnd` runs when one this page isn't waiting
+ * on stops, since its result went elsewhere. It should only look again, never install.
+ */
+export function useCliInstall(onEnd: () => void): CliInstall | undefined {
+  const progress = useSwarm().state?.cliInstall
+  const active = !!progress
+  const seen = useRef(false)
+  useEffect(() => {
+    const ended = seen.current && !active
+    seen.current = active
+    if (ended && !installing) onEnd()
+  }, [active, onEnd])
+  return progress
 }
 
 export const RESTART = 'Installed. Close AgySwarm in your terminal, then open it again.'
@@ -193,6 +211,7 @@ function Health(props: { profiles: Profile[]; demo: boolean; desktop: boolean; e
   useEffect(() => {
     void check()
   }, [check])
+  const progress = useCliInstall(() => void check())
 
   const loading = !!busy || (!report && !error)
   const checks = report?.checks ?? []
@@ -217,6 +236,7 @@ function Health(props: { profiles: Profile[]; demo: boolean; desktop: boolean; e
               demo={sample}
               desktop={desktop}
               installSupported={report.installSupported}
+              progress={tool.id === 'agy' ? progress : undefined}
               onInstalled={check}
             />
           ))}
@@ -228,11 +248,13 @@ function Health(props: { profiles: Profile[]; demo: boolean; desktop: boolean; e
             ? 'Checking this computer'
             : error
               ? ''
-              : problems
-                ? problems === 1
-                  ? '1 thing to fix'
-                  : problems + ' things to fix'
-                : 'Ready to work'}
+              : progress
+                ? 'Setup in progress'
+                : problems
+                  ? problems === 1
+                    ? '1 thing to fix'
+                    : problems + ' things to fix'
+                  : 'Ready to work'}
         </p>
         {sample && <span className="demo">Demo</span>}
         {/* Stays focusable while busy, so the keyboard keeps its place. */}
@@ -258,14 +280,15 @@ function ToolRow(props: {
   demo: boolean
   desktop: boolean
   installSupported: boolean
+  progress?: CliInstall
   onInstalled: () => Promise<void>
 }) {
-  const { tool, required, why, demo, onInstalled } = props
+  const { tool, required, why, demo, progress, onInstalled } = props
   const [done, setDone] = useState(() => (tool.id === 'agy' && restartPending ? RESTART : ''))
   const message = useRef<HTMLParagraphElement>(null)
   const restart = done === RESTART
-  const tone = restart ? 'needed' : tool.ok ? 'ready' : required ? 'needed' : 'optional'
-  const Icon = { ready: Check, needed: CircleAlert, optional: CircleDashed }[tone]
+  const tone = progress ? 'active' : restart ? 'needed' : tool.ok ? 'ready' : required ? 'needed' : 'optional'
+  const Icon = { active: Download, ready: Check, needed: CircleAlert, optional: CircleDashed }[tone]
 
   const finish = (result: Installed) => {
     setDone(result.restart ? RESTART : 'Installed.')
@@ -280,10 +303,12 @@ function ToolRow(props: {
       <div>
         <p className="health-name">
           <b>{tool.name}</b>
-          <span>{restart ? 'Restart' : tool.ok ? 'Ready' : required ? 'Needed' : 'Optional'}</span>
+          {!progress && (
+            <span>{restart ? 'Restart' : tool.ok ? 'Ready' : required ? 'Needed' : 'Optional'}</span>
+          )}
         </p>
-        <p className="health-detail">{tool.detail}</p>
-        {!tool.ok && !done && (
+        {!progress && <p className="health-detail">{tool.detail}</p>}
+        {!tool.ok && !done && !progress && (
           <p className="health-advice">
             {why} {required && (tool.hint || fallback[tool.id])}
           </p>
@@ -293,8 +318,8 @@ function ToolRow(props: {
             {restart && props.desktop ? RESTART_DESKTOP : done}
           </p>
         )}
-        {tool.id === 'agy' && (!tool.ok || tool.terminalOnly) && !restart && (
-          <Install supported={props.installSupported} demo={demo} onDone={finish} />
+        {tool.id === 'agy' && (progress || !tool.ok || tool.terminalOnly) && !restart && (
+          <Install supported={props.installSupported} demo={demo} progress={progress} onDone={finish} />
         )}
       </div>
     </li>
@@ -305,9 +330,11 @@ function ToolRow(props: {
 function Install({
   demo,
   onDone,
+  progress,
   supported,
 }: {
   demo: boolean
+  progress?: CliInstall
   supported: boolean
   onDone: (result: Installed) => void
 }) {
@@ -340,6 +367,8 @@ function Install({
     }
   }, [])
 
+  if (progress) return <InstallProgress progress={progress} />
+
   if (asking)
     return (
       <div className="health-confirm" role="group" aria-label="Install Antigravity CLI">
@@ -355,6 +384,8 @@ function Install({
             data-testid="health-install-confirm"
             aria-describedby={id}
             aria-disabled={!!busy}
+            // Only busy on mount when it replaces the progress, which may have held the focus.
+            autoFocus={!!busy}
             onClick={() => !busy && start()}
           >
             {busy ? <Spinner /> : <Download size={16} aria-hidden="true" />}
