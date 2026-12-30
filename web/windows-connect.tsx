@@ -31,8 +31,9 @@ export function WindowsConnect({
   const { state } = useSwarm()
   const provisioned = !!profile.windowsUser
   const signedIn = isReady(profile)
-  // A catalog refresh can fail while the session and keyring are still live.
-  const connected = !!profile.checkedAt
+  // A remembered sign-in can expire. Keep both recovery and sign-out
+  // available when a check fails without treating the account as ready.
+  const canSignOut = signedIn || !!profile.remembered
   const [status, setStatus] = useState<NativeStatus>()
   const [installed, setInstalled] = useState(false)
   const [polling, setPolling] = useState(false)
@@ -115,8 +116,9 @@ export function WindowsConnect({
       stopped = true
     }
   }, [id, demo, provisioned])
-  // Shared with the private worker: one browser sign-in link, polled the same way.
-  useLoginLinkPoll(id, polling, { setPolling, setUrl, setOffered, setRestoring, setLinkError, refresh })
+  // Windows verifies the catalog server-side. An unchecked completion is a
+  // cancellation (possibly in another tab), so don't start another CLI command.
+  useLoginLinkPoll(id, polling, { setPolling, setUrl, setOffered, setRestoring, setLinkError })
 
   // The one explicit step that creates the Windows user. Pressed once; never automatic.
   const createUser = () =>
@@ -128,7 +130,12 @@ export function WindowsConnect({
     void run('login', async () => {
       reset()
       try {
-        await call('login', { id })
+        // The last poll can fail even when the CLI is still waiting. Rejoin
+        // that specific worker's attempt instead of starting another one.
+        const pending = await call<{ waiting: boolean; restoring?: boolean }>('login-link', { id })
+        if (!alive.current) return
+        if (pending.waiting) setRestoring(!!pending.restoring)
+        else await call('login', { id })
         setPolling(true)
       } catch (cause) {
         // The CLI may have changed since the last look.
@@ -140,6 +147,7 @@ export function WindowsConnect({
     void run('cancel', async () => {
       // Stop first, so a cancelled sign-in is never read as a finished one.
       setPolling(false)
+      setUrl('')
       try {
         await call('cancel-login', { id })
         reset()
@@ -172,7 +180,7 @@ export function WindowsConnect({
       </div>
     )
 
-  const signInProblem = error || linkError
+  const signInProblem = error || (!signedIn && linkError)
 
   if (polling || busy === 'cancel')
     return (
@@ -327,7 +335,7 @@ export function WindowsConnect({
       </div>
     )
 
-  if (connected && leaving)
+  if (canSignOut && leaving)
     return (
       <div className="connect">
         <div className="confirm" role="group" aria-label={'Sign out ' + profile.name}>
@@ -360,9 +368,9 @@ export function WindowsConnect({
         <div className="confirm" role="group" aria-label={'Remove Windows user for ' + profile.name}>
           <p>
             Remove Windows user <b>{profile.windowsUser}</b> for <b>{profile.name}</b>?
-            {(connected || profile.remembered) && ' Sign out first.'} An administrator approves removal (UAC).
-            Only this user is removed. Windows profile files stay on disk. Removal ends app access but doesn’t
-            revoke Google tokens.
+            {canSignOut && ' Sign out first.'} An administrator approves removal (UAC). Only this user is
+            removed. Windows profile files stay on disk. Removal ends app access but doesn’t revoke Google
+            tokens.
           </p>
           <Problem>{error}</Problem>
           <div className="actions">
@@ -393,7 +401,7 @@ export function WindowsConnect({
   return (
     <div className="connect">
       <div className="actions">
-        {!connected && (
+        {!signedIn && (
           <button
             type="button"
             className="button primary"
@@ -405,13 +413,13 @@ export function WindowsConnect({
             Sign in with Google
           </button>
         )}
-        {(signedIn || profile.error || linkError || busy === 'refresh') && (
+        {(canSignOut || profile.error || linkError || busy === 'refresh') && (
           <button type="button" className="button" disabled={!!busy} onClick={() => void refresh()}>
             {busy === 'refresh' ? <Spinner /> : <RefreshCw size={16} aria-hidden="true" />}
-            {connected ? 'Refresh' : 'Check sign-in'}
+            {signedIn ? 'Refresh' : 'Check sign-in'}
           </button>
         )}
-        {connected && (
+        {canSignOut && (
           <button type="button" className="button" disabled={!!busy} onClick={() => setLeaving(true)}>
             <Power size={16} aria-hidden="true" />
             Sign out
@@ -424,7 +432,7 @@ export function WindowsConnect({
       <Problem>{signInProblem || (busy ? '' : profile.error) || setupError}</Problem>
       <p className="quiet">
         Windows user <b>{profile.windowsUser}</b>.{' '}
-        {connected ? 'Windows remembers your Google sign-in.' : 'Use this worker’s Google account.'}
+        {signedIn ? 'Windows remembers your Google sign-in.' : 'Use this worker’s Google account.'}
       </p>
       <button
         type="button"

@@ -117,7 +117,7 @@ export function useLoginLinkPoll(
     setOffered: (value: boolean) => void
     setRestoring: (value: boolean) => void
     setLinkError: (value: string) => void
-    refresh: () => void
+    refresh?: () => void
   },
 ) {
   const { setPolling, setUrl, setOffered, setRestoring, setLinkError, refresh } = on
@@ -150,7 +150,7 @@ export function useLoginLinkPoll(
         if (link.error) return stop(link.error)
         if (!link.waiting) {
           stop()
-          if (!link.checked) void refresh()
+          if (!link.checked) void refresh?.()
           return
         }
         // Someone who now has to sign in gets the full time to do it.

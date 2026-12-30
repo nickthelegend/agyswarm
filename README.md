@@ -49,7 +49,9 @@ The desktop packages include Node.js. The Windows binaries are unsigned and the 
 3. If prompted, choose **Install Antigravity CLI**. The app can reuse a compatible CLI or download Google's verified executable once (about 336 MB on x64 or 312 MB on ARM64). Windows profiles use no Linux image.
 4. Choose **Create Windows user** and approve the Windows administrator prompt. This creates a persistent standard local user named `Agy-` followed by 16 random characters. Confirm the executable path before approving. The Windows builds are unsigned.
 5. Choose **Sign in with Google**. Open the sign-in link on this PC and choose the right Google account in your browser. **Copy Google link** lets you use a different browser profile. Keep the link private. Google sends the result directly to the official CLI. Wait for models to appear.
-6. Select **Add account** and repeat for another worker. In Chat, choose both workers to send a parallel request. Each worker can run one turn at a time.
+6. Select **Add another account** during setup or **Add account** from the board and repeat for a second worker. Use a different Google account in the browser. Each worker can run one turn at a time.
+
+**Testing the Windows Standalone 0.6.1 preview** — Open **System check → Windows profiles** to check which workers reconnected and run two Plan requests. [Test before and after a PC restart](docs/windows-standalone-check.md). This check is new in the preview. The stable downloads above are v0.6.0.
 
 ### How Windows profiles work
 

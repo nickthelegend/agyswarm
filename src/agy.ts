@@ -35,6 +35,7 @@ export interface AgyOptions {
   onEvent: (event: AgyEvent) => void
   conversationId?: string
   finalOnly?: boolean
+  onStream?: (event: 'first' | 'result') => void
 }
 
 const windows = process.platform === 'win32'
@@ -123,8 +124,11 @@ export function profileEnv(home: string): NodeJS.ProcessEnv {
   }
 }
 
+// Both authentication and task commands must use the same Windows logon boundary.
+export const windowsRuntime = { command: windowsCommand }
+
 export function command(home: string, runner: Runner, cwd?: string, interactive = false, id?: string) {
-  if (runner === 'windows') return windowsCommand(home, agyBin(), cwd)
+  if (runner === 'windows') return windowsRuntime.command(home, agyBin(), cwd)
   if (isIsolated(runner)) return privateCommand(home, cwd, id)
   if (runner !== 'native' && runner !== 'docker') throw new Error('Unsupported worker type.')
   if (runner === 'docker') return { ...dockerCommand(home, cwd, interactive), cwd: home }
@@ -143,11 +147,15 @@ function diagnostic(message: string) {
     .slice(-600)
 }
 
-async function report(home: string, runner: Runner, flags: string[]): Promise<string> {
+export class WindowsCheckUnavailable extends Error {}
+
+async function report(home: string, runner: Runner, flags: string[], signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted()
   const { bin, args, ...options } = command(home, runner)
   const child = execute(bin, [...args, ...(runner === 'standalone' ? guestFlags(flags) : flags)], {
     ...options,
     encoding: 'utf8',
+    signal,
     timeout: runner === 'standalone' ? 90000 : 25000,
     windowsHide: true,
   })
@@ -156,7 +164,29 @@ async function report(home: string, runner: Runner, flags: string[]): Promise<st
     const { stdout, stderr } = await child
     return stripVTControlCharacters(flags[0] === '--help' ? stdout + '\n' + stderr : stdout).trim()
   } catch (error) {
-    const e = error as Error & { stderr?: string; killed?: boolean }
+    signal?.throwIfAborted()
+    const e = error as Error & { stdout?: string; stderr?: string; killed?: boolean; code?: number | string }
+    if (runner === 'windows') {
+      // A disconnected network or a slow profile load is not evidence that
+      // Google signed this worker out. Never forward the CLI's status output.
+      if (e.code === 125)
+        throw new Error(
+          'Could not start this Windows worker. Check its profile, Secondary Logon and Antigravity CLI.',
+        )
+      if (e.killed) throw new WindowsCheckUnavailable('The Windows worker timed out. Check sign-in again.')
+      if (
+        /ETIMEDOUT|ENETUNREACH|EAI_AGAIN|ENOTFOUND|ECONNRESET|connection (?:reset|refused)|network is unreachable|no such host|dial tcp|timed? ?out|context deadline exceeded|temporary failure in name resolution/i.test(
+          (e.stderr ?? '') + '\n' + (e.stdout ?? ''),
+        )
+      )
+        throw new WindowsCheckUnavailable('Could not reach Google. Check your connection and try again.')
+      if (flags[0] === 'login' && flags[1] === '--status') {
+        if (e.code === 1) throw new Error('Sign in to Google, then check this worker again.')
+        throw new Error('Could not check this Windows worker. Check its profile and Antigravity CLI.')
+      }
+      if (flags[0] === 'models')
+        throw new Error('Could not load models for this Windows worker. Check its Google sign-in.')
+    }
     if (e.killed)
       throw new Error(
         runner === 'standalone'
@@ -196,16 +226,23 @@ export async function login(home: string, runner: Runner = 'native'): Promise<nu
   })
 }
 
-export async function listModels(home: string, runner: Runner = 'native'): Promise<string[]> {
-  const help = await report(home, runner, ['--help'])
-  if (/^\s*login\s/m.test(help)) {
+export async function listModels(
+  home: string,
+  runner: Runner = 'native',
+  signal?: AbortSignal,
+): Promise<string[]> {
+  // A Windows profile always requires a positive status check. Do not rely on
+  // model discovery alone or skip authentication when CLI help formatting changes.
+  if (runner === 'windows' || /^\s*login\s/m.test(await report(home, runner, ['--help'], signal))) {
     try {
-      await report(home, runner, ['login', '--status'])
-    } catch {
+      await report(home, runner, ['login', '--status'], signal)
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (runner === 'windows') throw error
       throw new Error('Sign in to Google, then check this worker again.')
     }
   }
-  return parseModels(await report(home, runner, ['models']))
+  return parseModels(await report(home, runner, ['models'], signal))
 }
 
 export function parseModels(result: string) {
@@ -219,11 +256,15 @@ export function parseModels(result: string) {
   return [...models]
 }
 
-export async function readQuota(home: string, runner: Runner = 'native'): Promise<string> {
-  const help = await report(home, runner, ['--help'])
+export async function readQuota(
+  home: string,
+  runner: Runner = 'native',
+  signal?: AbortSignal,
+): Promise<string> {
+  const help = await report(home, runner, ['--help'], signal)
   // /usage is a CLI-owned report. Never send a fallback question to a model.
   const flags = /^\s*usage\s/m.test(help) ? ['usage'] : ['--print', '/usage']
-  const result = await report(home, runner, flags)
+  const result = await report(home, runner, flags, signal)
   if (!result) throw new Error('Antigravity did not report quota for this account.')
   return result.slice(0, 16_384)
 }
@@ -299,6 +340,7 @@ export class AgyTurn {
   private id?: string
   private lastStep?: number
   private steps = new Map<number, TokenUsage>()
+  private receivedFirst = false
   private receivedResult = false
   private receivedText = false
   private error?: string
@@ -306,6 +348,7 @@ export class AgyTurn {
   constructor(
     private readonly emit: AgyOptions['onEvent'],
     private readonly finalOnly = false,
+    private readonly onStream?: AgyOptions['onStream'],
   ) {}
 
   line(line: string) {
@@ -318,6 +361,12 @@ export class AgyTurn {
     }
     const step = input?.event === 'step_update' ? input.step_update : undefined
     const result = input?.event === 'result' ? input.result : undefined
+    // A result-only stream provides no independent evidence of concurrency.
+    if (!this.receivedFirst && !this.receivedResult && (input?.event === 'init' || step)) {
+      this.receivedFirst = true
+      this.onStream?.('first')
+    }
+    if (!this.receivedResult && result) this.onStream?.('result')
     const id = input?.conversation_id ?? step?.conversation_id ?? result?.conversation_id
     if (typeof id === 'string' && id && id !== this.id) {
       this.id = id
@@ -428,7 +477,7 @@ export async function runAgy(options: AgyOptions): Promise<void> {
     options.runner === 'windows'
       ? await stageGuest(
           (action, [id, ...rest]) => {
-            const cmd = windowsCommand(options.home, agyBin(), id, action)
+            const cmd = windowsRuntime.command(options.home, agyBin(), id, action)
             cmd.args.push(...rest)
             return cmd
           },
@@ -484,7 +533,7 @@ async function executeTurn(options: AgyOptions): Promise<void> {
     windowsHide: true,
     detached: !windows && runner === 'native',
   })
-  const turn = new AgyTurn(onEvent, options.finalOnly)
+  const turn = new AgyTurn(onEvent, options.finalOnly, options.onStream)
   let stderr = ''
   let failure: Error | undefined
   let stopping: Promise<void> | undefined

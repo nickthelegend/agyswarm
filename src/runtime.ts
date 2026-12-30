@@ -208,8 +208,23 @@ export async function nativeStatus(
   }
 }
 
-export async function healthCheck(demo = false, probe: Probe = runProbe, resolveAgy = agyBin) {
-  const checks: Check[] = [
+const compatibleGit = (version: RegExpMatchArray) =>
+  Number(version[1]) > 2 || (Number(version[1]) === 2 && Number(version[2]) >= 38)
+
+export function windowsProfileGit(env = process.env) {
+  return [env.ProgramFiles, env['ProgramFiles(x86)']]
+    .filter(Boolean)
+    .map((dir) => join(dir!, 'Git', 'cmd', 'git.exe'))
+    .find((file) => existsSync(file))
+}
+
+export async function healthCheck(
+  demo = false,
+  probe: Probe = runProbe,
+  resolveAgy = agyBin,
+  options: { includeDocker?: boolean; windowsProfiles?: boolean } = {},
+) {
+  const tools: Check[] = [
     {
       id: 'git',
       name: 'Git',
@@ -222,7 +237,10 @@ export async function healthCheck(demo = false, probe: Probe = runProbe, resolve
       name: 'Antigravity CLI',
       ok: false,
       detail: 'Unavailable',
-      hint: 'Install the CLI for a native worker or choose a separate Docker worker.',
+      hint:
+        options.includeDocker === false
+          ? 'Install Antigravity CLI to use this worker.'
+          : 'Install the CLI for a native worker or choose a separate Docker worker.',
     },
     {
       id: 'docker',
@@ -232,6 +250,7 @@ export async function healthCheck(demo = false, probe: Probe = runProbe, resolve
       hint: 'Start Docker Desktop with Linux containers or select a running local Docker context.',
     },
   ]
+  const checks = tools.filter((tool) => options.includeDocker !== false || tool.id !== 'docker')
   await Promise.all(
     checks.map(async (item) => {
       if (demo) {
@@ -266,7 +285,23 @@ export async function healthCheck(demo = false, probe: Probe = runProbe, resolve
               item.hint = 'Update Antigravity CLI to copy Google links.'
               return
             }
-          } else item.ok = Number(version[1]) > 2 || (Number(version[1]) === 2 && Number(version[2]) >= 38)
+          } else {
+            item.ok = compatibleGit(version)
+            // The desktop may have a per-user Git that is invisible to the
+            // worker. Check the same all-users location as windows-child.ts.
+            if (item.ok && options.windowsProfiles) {
+              item.ok = false
+              item.hint =
+                'Install Git for Windows 2.38 or later for all users in Program Files, then check again.'
+              item.detail = 'Checking worker Git failed'
+              const git = windowsProfileGit()
+              if (!git) return
+              const workerVersion = (await probe(git, ['--version'])).match(/\b(\d+)\.(\d+)(?:\.(\d+))?\b/)
+              if (!workerVersion) return
+              item.ok = compatibleGit(workerVersion)
+              item.detail = workerVersion[0] + ' (all users)'
+            }
+          }
         }
         if (item.ok) delete item.hint
       } catch {

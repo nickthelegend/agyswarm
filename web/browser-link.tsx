@@ -5,15 +5,8 @@ import { Problem } from './ui.js'
 export const LINK_POLL = 1500
 export const LINK_LIMIT = 10 * 60_000
 
-/** The link comes from CLI output, so only a Google address becomes clickable. */
-export function isGoogleLink(url: string): boolean {
-  try {
-    const { protocol, hostname } = new URL(url)
-    return protocol === 'https:' && /(^|\.)(google\.com|google)$/.test(hostname)
-  } catch {
-    return false
-  }
-}
+// Apply the same allowlist in the dashboard and at the CLI boundary.
+export { isGoogleSignInUrl as isGoogleLink } from '../src/signin-url.js'
 
 /**
  * The one-time sign-in link lives in memory and nowhere else.

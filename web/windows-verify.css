@@ -1,0 +1,110 @@
+/* One more System check row. It closes the gap so it joins the list above. */
+.health > .windows-verify {
+  min-width: 0;
+  border-bottom: 1px solid var(--line);
+}
+.health > .health-list + .windows-verify {
+  margin-top: -16px;
+}
+.windows-verify > summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  border-radius: 6px;
+  cursor: pointer;
+  list-style: none;
+}
+.windows-verify > summary::-webkit-details-marker {
+  display: none;
+}
+.windows-verify > summary > svg {
+  color: var(--muted);
+  transition: transform 0.15s;
+}
+.windows-verify[open] > summary > svg {
+  transform: rotate(90deg);
+}
+.windows-verify > summary:hover b {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.windows-verify-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 2px 0 16px 29px;
+}
+.windows-verify-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 5px 0;
+}
+label.windows-verify-row:has(input:not(:disabled)) {
+  cursor: pointer;
+}
+.windows-verify-row input {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin: 3px 0 0;
+  accent-color: var(--primary);
+}
+.windows-verify-profile {
+  flex: 1;
+  min-width: 0;
+}
+.windows-verify-profile > .health-detail {
+  display: block;
+}
+.windows-verify .health-name .windows-verify-attention {
+  color: var(--warn);
+}
+.windows-verify-project {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+.windows-verify-project label {
+  font-weight: 500;
+}
+.windows-verify-copy {
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+.windows-verify-copy b {
+  font-weight: 550;
+}
+.windows-verify-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.windows-verify-action .button[aria-disabled='true']:hover {
+  background: none;
+}
+.windows-verify-result:empty {
+  display: none;
+}
+
+@media (max-width: 860px) {
+  .windows-verify-body {
+    padding-left: 0;
+  }
+  .windows-verify-row {
+    min-height: 44px;
+    padding: 10px 0;
+  }
+  .windows-verify-action .button {
+    width: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .windows-verify > summary > svg {
+    transition: none;
+  }
+}

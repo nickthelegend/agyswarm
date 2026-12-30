@@ -23,7 +23,7 @@ async function run() {
       stdio: 'inherit',
     })
     const [code] = await once(child, 'exit')
-    process.exitCode = code ?? 1
+    process.exitCode = code ?? 125
     return
   }
   if (action === 'skills') {
@@ -139,5 +139,5 @@ run().catch(() => {
   console.error(
     'Windows worker could not complete the operation. Check Git, disk space and the worker profile.',
   )
-  process.exitCode = 1
+  process.exitCode = 125
 })

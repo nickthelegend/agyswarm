@@ -3,6 +3,8 @@ import type { Worktree } from './worktrees.js'
 export type Edition = 'standalone' | 'wsl' | 'docker'
 export type Profile = {
   windowsUser?: string
+  lastWindowsReadyAt?: number
+  windowsRestored?: 'startup' | 'after-restart'
   remembered?: boolean
   paused?: boolean
   id: string
@@ -30,6 +32,8 @@ export type Project = {
 }
 export type Usage = { input?: number; output?: number; total?: number; cached?: number; reasoning?: number }
 export type Turn = {
+  cliFirstMs?: number
+  cliResultMs?: number
   events?: string[]
   prompt: string
   text: string
@@ -84,6 +88,7 @@ export type Message = {
   task?: string
 }
 export type State = {
+  windowsCheck?: { message: string; afterRestart: boolean }
   maxParallel?: number
   cliInstall?: {
     phase: 'downloading' | 'verifying' | 'installing'

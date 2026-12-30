@@ -1,5 +1,14 @@
-import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, unlinkSync } from 'node:fs'
-import { homedir } from 'node:os'
+import {
+  type BigIntStats,
+  lstatSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+  renameSync,
+  unlinkSync,
+} from 'node:fs'
+import { homedir, uptime } from 'node:os'
 import { join, resolve } from 'node:path'
 import { userPattern } from './windows.js'
 import { isParallelLimit, type State } from './model.js'
@@ -58,24 +67,77 @@ export function save(root: string, state: State) {
 }
 export function lock(root: string, name = 'server') {
   mkdirSync(root, { recursive: true, mode: 0o700 })
-  const file = join(root, name + '.lock')
-  const take = () => writeFileSync(file, String(process.pid), { flag: 'wx', mode: 0o600 })
-  try {
-    take()
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-    const pid = Number(readFileSync(file, 'utf8'))
+  const busy = new Error(name + ' is busy. Check the other AgySwarm instance.')
+  const owner = String(process.pid)
+  const stat = (path: string) => lstatSync(path, { bigint: true, throwIfNoEntry: false })
+  const same = (a: BigIntStats, b: BigIntStats | undefined) =>
+    b && a.dev === b.dev && a.ino === b.ino && a.ctimeNs === b.ctimeNs && a.size === b.size
+  function readOwner(path: string) {
+    try {
+      return readFileSync(path, 'utf8')
+    } catch (error) {
+      // A concurrent recovery can replace the file between stat and read.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+      throw error
+    }
+  }
+  function stale(path: string, info: BigIntStats) {
+    if (!info.isFile() || info.size > 64n) return false
+    const text = readOwner(path)?.trim()
+    if (text === undefined) return false
+    const pid = Number(text)
+    // A creator can be between exclusive creation and writing the digits.
+    // Never pass an empty record, process group, or invalid pid to kill().
+    if (!/^[1-9]\d{0,9}$/.test(text) || pid > 0x7fffffff) return Date.now() - Number(info.mtimeMs) > 2000
     try {
       process.kill(pid, 0)
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ESRCH') {
-        unlinkSync(file)
-        take()
-        return () => unlinkSync(file)
-      }
-      throw e
+      return false
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'ESRCH') return true
+      if (code !== 'EPERM' && code !== 'EACCES') throw error
+      // Access denied alone says nothing about ownership. Windows may have
+      // reassigned a previous boot's PID to a protected system process.
+      const seconds = uptime()
+      const latest = Math.max(Number(info.birthtimeMs), Number(info.ctimeMs), Number(info.mtimeMs))
+      return pid !== process.pid && seconds > 0 && latest > 0 && latest < Date.now() - seconds * 1000 - 60000
     }
-    throw new Error(name + ' is busy. Check the other AgySwarm terminal.')
   }
-  return () => unlinkSync(file)
+  function acquire(path: string): () => void {
+    // Keep the exact numeric format used by the desktop launcher.
+    function create() {
+      try {
+        writeFileSync(path, owner, { flag: 'wx', mode: 0o600 })
+        return true
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+        return false
+      }
+    }
+    if (!create()) {
+      const old = stat(path)
+      if (!old || !stale(path, old)) throw busy
+      // Only one contender may replace a stale record. The short-lived claim
+      // uses the same protocol in case its owner also stopped unexpectedly.
+      const finish = acquire(path + '.recover')
+      try {
+        if (!same(old, stat(path)) || !stale(path, old)) throw busy
+        unlinkSync(path)
+        if (!create()) throw busy
+      } finally {
+        finish()
+      }
+    }
+    const held = stat(path)
+    // A creator suspended immediately after opening an empty file might
+    // have lost its claim to a replacement while it was still writing.
+    if (!held || !held.isFile() || readOwner(path) !== owner) throw busy
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      if (same(held, stat(path)) && readOwner(path) === owner) unlinkSync(path)
+    }
+  }
+  return acquire(join(root, name + '.lock'))
 }
