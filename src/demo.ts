@@ -2,15 +2,15 @@ import type { State, Task, Worker } from './model.js'
 import type { AgyOptions } from './agy.js'
 import type { TurnDiff } from './worktrees.js'
 import { setTimeout as wait } from 'node:timers/promises'
-export const demoModels = ['Gemini 3.5 Flash', 'Gemini 3.1 Pro', 'Gemini 3 Flash']
+export const demoModels = ['Gemini Helium', 'Gemini Neon', 'Gemini Hydrogen', 'Gemini Carbon']
 export function sampleState(): State {
   const now = Date.now()
   const profiles = ['Atlas', 'Nova', 'Echo', 'Orbit'].map((name, i) => ({
     id: 'demo' + i,
     name,
     runner: i ? ('docker' as const) : ('native' as const),
-    model: demoModels[[1, 0, 1, 2][i]],
-    models: demoModels,
+    model: demoModels[[1, 0, 3, 2][i]],
+    models: i === 3 ? [demoModels[0], demoModels[2]] : demoModels,
     plan: ['Ultra', 'Pro', 'Pro', 'Free'][i],
     quota:
       'Gemini · ' +
@@ -100,7 +100,7 @@ export function sampleState(): State {
         recipients: profiles.map((p) => p.id),
       },
       ...[
-        'I’ll focus on keyboard access in the command menu.',
+        'I’ll test keyboard access in the command menu.',
         'Search latency still climbs on larger workspaces. I’ll look at caching.',
         'The sidebar needs clearer active and hover states.',
         'I’ll check the setup guide against a fresh checkout.',

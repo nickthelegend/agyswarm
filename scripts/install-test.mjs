@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { version } from '../dist/src/cli-version.js'
 
 // Simulate one server-side download shared by the dialog and any tab that
 // opens later. No network downloads or actual CLI probes in browser tests.
@@ -12,7 +13,7 @@ export async function testInstall({ page, button, capture, engine }) {
   const transfer = {
     phase: 'downloading',
     received: 126_000_000,
-    total: 335_000_000,
+    total: 335_930_880,
     bytesPerSecond: 3_200_000,
   }
   await page.route('**/api/state', async (route) => {
@@ -24,7 +25,7 @@ export async function testInstall({ page, button, capture, engine }) {
       json: {
         checks: [
           { id: 'git', name: 'Git', ok: true, detail: '2.50.1' },
-          { id: 'agy', name: 'Antigravity CLI', ok: installed, detail: installed ? '1.6.4' : 'Unavailable' },
+          { id: 'agy', name: 'Antigravity CLI', ok: installed, detail: installed ? version : 'Unavailable' },
           { id: 'docker', name: 'Docker', ok: false, detail: 'Unavailable' },
         ],
         demo: false,
@@ -61,9 +62,9 @@ export async function testInstall({ page, button, capture, engine }) {
   await button('Download and install').click()
   await bar.waitFor()
   assert.equal(await bar.getAttribute('aria-valuenow'), '37')
-  assert.match(await panel.innerText(), /126\.0 \/ 335\.0 MB/)
+  assert.match(await panel.innerText(), /126\.0 \/ 335\.9 MB/)
   assert.match(await panel.innerText(), /3\.2 MB\/s/)
-  assert.match(await panel.innerText(), /209\.0 MB left/)
+  assert.match(await panel.innerText(), /209\.9 MB left/)
   assert.match(await panel.innerText(), /About 1m 6s/)
   await capture('cli-download')
   await page.keyboard.press('Escape')
@@ -78,7 +79,7 @@ export async function testInstall({ page, button, capture, engine }) {
   progress = undefined
   installed = true
   finish({ json: { installed: true, restart: false } })
-  await page.getByTestId('health-agy').getByText('1.6.4').waitFor()
+  await page.getByTestId('health-agy').getByText(version).waitFor()
   await page.keyboard.press('Escape')
 
   // A fresh page has no in-memory install request. Unknown length means
@@ -99,12 +100,18 @@ export async function testInstall({ page, button, capture, engine }) {
   }
   installed = true
   progress = undefined
-  await page.getByTestId('health-agy').getByText('1.6.4').waitFor()
+  await page.getByTestId('health-agy').getByText(version).waitFor()
   // Both worker setup paths pick up another tab's download after reload.
   // No real account, CLI check, Windows user or installer can be started.
-  await page.route('**/api/native-status', (route) =>
-    route.fulfill({ json: { platform: 'win32', ready: installed, canInstall: !installed, sizeMB: 335 } }),
-  )
+  let releaseProbe
+  let initialProbe
+  await page.route('**/api/native-status', async (route) => {
+    const ready = installed
+    const pending = initialProbe
+    initialProbe = undefined
+    if (pending) await pending
+    await route.fulfill({ json: { platform: 'win32', ready, canInstall: !ready, sizeMB: 336 } })
+  })
   await page.route('**/api/login-link', (route) => route.fulfill({ json: { waiting: false } }))
   await page.route('**/api/refresh', (route) => route.fulfill({ json: { models: [] } }))
   for (const runner of ['native', 'windows']) {
@@ -115,13 +122,22 @@ export async function testInstall({ page, button, capture, engine }) {
       projects: [{ id: '0123456789012345', name: 'Project', root: 'X:/project', base: 'x', branch: 'main' }],
       profiles: [{ id: '0011223344556677', runner, name: 'Worker', model: '', models: [], plan: '' }],
     }
+    // Make the initial "missing" result arrive after the other tab
+    // finished. The installer must queue a second check in both worker flows.
+    initialProbe = new Promise((resolve) => {
+      releaseProbe = resolve
+    })
+    const request = page.waitForRequest('**/api/native-status')
     await page.reload()
+    await request
     await cancel.waitFor()
     assert.equal(await bar.getAttribute('aria-valuenow'), '37')
     assert.equal(await button('Install Antigravity CLI').count(), 0)
     await capture('cli-' + runner)
     installed = true
     progress = undefined
+    await bar.waitFor({ state: 'hidden' })
+    releaseProbe()
     await button(runner === 'native' ? 'Sign in with Google' : 'Create Windows user').waitFor()
   }
   assert.deepEqual([attempts, cancels], [2, 1])

@@ -1,5 +1,8 @@
-## See token use and control parallel work
+## Choose models and see what each worker gets
 
+- **Models** use the CLI list from each account. The refreshed demo shows Gemini Neon, Helium, Carbon and Hydrogen. The picker explains supported effort levels and shows the [documented context ceiling](https://antigravity.google/docs/models/) for Neon and Helium. Use **Refresh** in worker details after changing accounts or plans.
+- **Chat → Context** lets you inspect each recipient’s recent messages before sending. Choose **Fresh context** to skip prior conversation history for one send while keeping project instructions, explicit attachments and ongoing file edits.
+- **Antigravity CLI 1.6.6** is the new verified download. Existing app-local 1.6.4 installations still work.
 - **Usage** breaks down reported tokens by worker and model. Filter by project, compare 24 hours, 7 days or all time, and export the selected summary to CSV.
 - **Swarm settings** lets you save instructions for a project and set how many workers can run across projects. Lowering the limit lets current turns finish. Instructions go to every new turn, even with shared chat context off. Keep secrets out.
 - **CLI setup** shows download progress and speed. You can cancel a transfer and start again without leaving a partial installation.
@@ -32,7 +35,7 @@ Desktop packages include Node.js. Verify the SHA-256 digest against **SHA256SUMS
 
 1. Install **Windows Standalone** for your processor. Open a trusted Git repository with an initial commit. Workers need [Git for Windows](https://git-scm.com/downloads) 2.38+ installed for all users in its default Program Files location.
 2. Choose **Windows profile**, name your worker and select **Add worker account**. Use **This computer** only if you want to share your existing Windows sign-in with one worker.
-3. If prompted, choose **Install Antigravity CLI**. The app can reuse a compatible CLI or download Google's verified executable once (about 335 MB on x64 or 311 MB on ARM64). Windows profiles use no Linux image.
+3. If prompted, choose **Install Antigravity CLI**. The app can reuse a compatible CLI or download Google's verified executable once (about 336 MB on x64 or 312 MB on ARM64). Windows profiles use no Linux image.
 4. Choose **Create Windows user** and approve the Windows administrator prompt. This creates a persistent standard local user named `Agy-` followed by 16 random characters. Confirm the executable path before approving. The Windows builds are unsigned.
 5. Choose **Sign in with Google**. Open the sign-in link on this PC and choose the right Google account in your browser. **Copy Google link** lets you use a different browser profile. Keep the link private. Google sends the result directly to the official CLI. Wait for models to appear.
 6. Select **Add account** and repeat for another worker. In Chat, choose both workers to send a parallel request. Each worker can run one turn at a time.

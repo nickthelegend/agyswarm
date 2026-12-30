@@ -13,6 +13,7 @@ import {
   Ellipsis,
   FileDiff,
   GitMerge,
+  Layers,
   Paperclip,
   RotateCcw,
   Search,
@@ -22,9 +23,11 @@ import {
   Telescope,
   UserRound,
 } from 'lucide-react'
+import { HISTORY_LIMIT as SHARED } from '../src/history.js'
 import type { Profile, Project, State, Task, Turn, Worker } from '../src/model.js'
 import { call, notify, useAction } from './api.js'
 import { ChatActions, FIND_INPUT, FindBar, nameOf, searchable } from './chat-actions.js'
+import { ContextPanel } from './context-panel.js'
 import { Extensions } from './extensions.js'
 import type { WorkerOptions } from './launch.js'
 import { WorkerRows, workersFor } from './launch.js'
@@ -34,8 +37,6 @@ import { Prose } from './prose.js'
 import { Avatar, Changes, Dialog, Elapsed, Problem, Spinner, StatusIcon, UsageTable } from './ui.js'
 import './chat.css'
 
-/** How much of the chat the server includes in each new prompt. */
-const SHARED = 16
 const PAGE = 60
 const MAIN = 'main'
 
@@ -852,6 +853,8 @@ type Draft = {
   access: Access
   skills: string[]
   files: string[]
+  /** Applies to one message, then turns itself off. */
+  fresh: boolean
 }
 type Outgoing = {
   project: string
@@ -860,13 +863,22 @@ type Outgoing = {
   workers: Worker[]
   access: Access
   shareContext: boolean
+  freshContext?: boolean
   skills: string[]
   files: string[]
 }
 // Switching tabs, chats or projects shouldn't lose a message.
 const drafts = new Map<string, Draft>()
 const draftFor = (key: string): Draft =>
-  drafts.get(key) ?? { text: '', targets: 'all', options: {}, access: 'plan', skills: [], files: [] }
+  drafts.get(key) ?? {
+    text: '',
+    targets: 'all',
+    options: {},
+    access: 'plan',
+    skills: [],
+    files: [],
+    fresh: false,
+  }
 
 const effortLabel = (effort: string) => (effort ? effort[0].toUpperCase() + effort.slice(1) : '')
 
@@ -884,8 +896,9 @@ function Composer(props: {
   const { profiles } = state
   const [draft, setDraft] = useState<Draft>(() => draftFor(draftKey))
   const [pending, setPending] = useState<Outgoing>()
+  const [inspecting, setInspecting] = useState(false)
   const { busy, error, run } = useAction()
-  const { text, targets, options, access, skills, files } = draft
+  const { text, targets, options, access, skills, files, fresh } = draft
   // The map is the source, so a send that finishes after a switch still clears its draft.
   const change = (next: Partial<Draft>) => {
     const merged = { ...draftFor(draftKey), ...next }
@@ -942,6 +955,7 @@ function Composer(props: {
         text: '',
         skills: [],
         files: [],
+        fresh: false,
         ...(outgoing.access === 'full' ? { access: 'edit' as const } : {}),
       })
       onSent()
@@ -955,6 +969,7 @@ function Composer(props: {
       workers: workers.map((worker) => ({ ...worker, model: worker.model.trim() })),
       access,
       shareContext: share,
+      ...(fresh ? { freshContext: true } : {}),
       skills,
       files,
     }
@@ -1102,9 +1117,11 @@ function Composer(props: {
                       <span className="chat-option-name">
                         Share context
                         <small>
-                          {share
-                            ? `Accounts see the last ${SHARED} messages.`
-                            : 'Accounts see only their own exchanges. Sharing again includes earlier messages.'}
+                          {fresh
+                            ? 'Fresh context overrides this for one message.'
+                            : share
+                              ? `Accounts see the last ${SHARED} messages.`
+                              : 'Accounts see only their own exchanges. Sharing again includes earlier messages.'}
                         </small>
                       </span>
                       <i aria-hidden="true" />
@@ -1112,6 +1129,18 @@ function Composer(props: {
                   </>
                 )}
               </Popover>
+              <button
+                type="button"
+                className={'chat-trigger chat-context' + (fresh ? ' fresh' : '')}
+                aria-label="Context"
+                aria-haspopup="dialog"
+                aria-describedby={fresh ? 'chat-fresh' : undefined}
+                onClick={() => setInspecting(true)}
+              >
+                <Layers size={16} aria-hidden="true" />
+                <span>Context</span>
+                {fresh && <i aria-hidden="true" />}
+              </button>
               <Popover
                 label={'Model: ' + modelLabel}
                 className="chat-model"
@@ -1171,10 +1200,31 @@ function Composer(props: {
         </div>
         <p id="chat-note" className={'chat-note' + (access === 'full' ? ' full' : '')}>
           <span>{note}</span>
-          {!share && <span>Context not shared</span>}
+          {fresh ? (
+            <span id="chat-fresh" className="chat-fresh">
+              Fresh context for this message
+            </span>
+          ) : (
+            !share && <span>Context not shared</span>
+          )}
         </p>
         <Problem>{error}</Problem>
       </form>
+      {inspecting && (
+        <ContextPanel
+          state={state}
+          project={project}
+          chat={chat}
+          workers={workers}
+          share={share}
+          fresh={fresh}
+          skills={skills}
+          files={files}
+          onShare={onShare}
+          onFresh={(next) => change({ fresh: next })}
+          onClose={() => setInspecting(false)}
+        />
+      )}
       {pending && (
         <FullAccess
           profiles={profiles}

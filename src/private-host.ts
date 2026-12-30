@@ -16,6 +16,10 @@ const setupHelp = 'Run private worker setup to install or repair the verified Li
 // SHA-512 of the antigravity member of each verified runtime.ts archive.
 // Verify the executable itself on every check, without retaining a second copy.
 const executableDigests: Record<string, string> = {
+  '1.6.6/linux-x64':
+    '02b8bdfd5315d3a02f947b67dd381c7093ab315556cb76f37c747f6e2d4d3a9daf3bc6eea0a096ca2b5b2b8975c92026589e04b9b01b9305a6e5e1e0eff2fd17',
+  '1.6.6/linux-arm64':
+    'de6e9439762c367456b875f3a2a498420702aa4ce947cdde30ad9839a38fc7c9f52f2df805093f2eb9e203044318015c9d557de4920f4146889c19b9529fc196',
   '1.6.4/linux-x64':
     '063c2a2209ea0ed54c117a7747232d36dd9c06753ca859abd42df1793d2ee241ccc98369517fd962ef9aeea7901c6266740726fa6ae64f0a54f6e924e2f3d9d5',
   '1.6.4/linux-arm64':
@@ -210,6 +214,19 @@ if valid "$target" "$2"; then
 fi
 `
 
+// A check can reuse a previously verified installation when the new release
+// has never been installed. Fail closed if the new file exists but is damaged.
+const checkCli = `
+previousKey="$1"
+previousDigest="$2"
+shift 2
+${verify}
+[[ ! -e "$target" && ! -L "$target" ]] || exit 1
+previous="$HOME/.local/share/agyswarm/runtime/$previousKey/agy"
+valid "$previous" "$previousDigest" || exit 1
+printf '%s\\n' "$previous"
+`
+
 // No installation code or download URL is sent for a readiness check.
 const installCli = `
 mkdir -p -- "$dir"
@@ -277,15 +294,17 @@ export async function prepareStandalone(home: string, install: boolean) {
 }
 
 async function verifiedCli(platformKey: string, install: boolean, host: typeof privateHost) {
-  const { version, source, binaries } = await import('./runtime.js')
+  const { version, previousVersion, source, binaries } = await import('./runtime.js')
   const [file, digest] = binaries[platformKey]
   const key = version + '/' + platformKey
+  const previousKey = previousVersion + '/' + platformKey
   const executable = executableDigests[key]
-  if (!executable) throw new Error('This CLI release has no verified Linux worker binary.')
+  const previous = executableDigests[previousKey]
+  if (!executable || !previous) throw new Error('This CLI release has no verified Linux worker binary.')
   const target = await run(
     install
       ? host(verify + installCli, [key, executable, source + file, digest])
-      : host(verify + 'exit 1', [key, executable]),
+      : host(checkCli, [previousKey, previous, key, executable]),
     install
       ? 'Could not download or verify the Google CLI. Check internet access and Linux storage.'
       : setupHelp,
@@ -294,7 +313,9 @@ async function verifiedCli(platformKey: string, install: boolean, host: typeof p
   if (
     !target.startsWith('/') ||
     /[\r\n\0]/.test(target) ||
-    !target.endsWith('/.local/share/agyswarm/runtime/' + key + '/agy')
+    !(install ? [key] : [key, previousKey]).some((candidate) =>
+      target.endsWith('/.local/share/agyswarm/runtime/' + candidate + '/agy'),
+    )
   )
     throw new Error(setupHelp)
   return target

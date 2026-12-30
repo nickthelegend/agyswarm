@@ -4,7 +4,7 @@ A local development board and shared conversation for Google Antigravity CLI. Ch
 
 AgySwarm is an independent MIT-licensed derivative of [Loom](https://github.com/nickthelegend/loom). Its only agent runtime is the official `agy` CLI.
 
-**New in v0.6.0** · [Usage reports and CSV export](#usage-and-privacy) · [Project instructions and parallel workers](#swarm-settings) · [Download progress and cancellation](#check-this-computer)
+**New in v0.6.0** · [Gemini models](#choose-a-model) · [Context preview and fresh starts](#chat-controls) · [Usage reports and CSV export](#usage-and-privacy) · [Project instructions and parallel workers](#swarm-settings) · [Download progress and cancellation](#check-this-computer)
 
 ## Download AgySwarm v0.6.0
 
@@ -46,7 +46,7 @@ The desktop packages include Node.js. The Windows binaries are unsigned and the 
 
 1. Install **Windows Standalone** for your processor. Open a trusted Git repository with an initial commit. Workers need [Git for Windows](https://git-scm.com/downloads) 2.38+ installed for all users in its default Program Files location.
 2. Choose **Windows profile**, name your worker and select **Add worker account**. Use **This computer** only if you want to share your existing Windows sign-in with one worker.
-3. If prompted, choose **Install Antigravity CLI**. The app can reuse a compatible CLI or download Google's verified executable once (about 335 MB on x64 or 311 MB on ARM64). Windows profiles use no Linux image.
+3. If prompted, choose **Install Antigravity CLI**. The app can reuse a compatible CLI or download Google's verified executable once (about 336 MB on x64 or 312 MB on ARM64). Windows profiles use no Linux image.
 4. Choose **Create Windows user** and approve the Windows administrator prompt. This creates a persistent standard local user named `Agy-` followed by 16 random characters. Confirm the executable path before approving. The Windows builds are unsigned.
 5. Choose **Sign in with Google**. Open the sign-in link on this PC and choose the right Google account in your browser. **Copy Google link** lets you use a different browser profile. Keep the link private. Google sends the result directly to the official CLI. Wait for models to appear.
 6. Select **Add account** and repeat for another worker. In Chat, choose both workers to send a parallel request. Each worker can run one turn at a time.
@@ -63,13 +63,15 @@ Workers use read-only copies of Node and the CLI, roughly 400 MB on disk per wor
 
 ### Upgrading
 
+New app-managed CLI downloads use version 1.6.6. AgySwarm reuses an existing app-local 1.6.4 installation if 1.6.6 is absent. Explicit CLI overrides keep priority. Updating the desktop app does not silently download another CLI.
+
 Wait for active work to finish and quit AgySwarm before installing an update or opening another edition. Windows Setup uses the same per-user installation folder, Start menu shortcut and uninstall entry across editions. Run the new installer in the same location, or extract a new portable ZIP into a fresh folder. The desktop app reopens an existing instance if you leave it running.
 
 Your board and workers stay in the same data folder, normally `%USERPROFILE%\.agyswarm` on Windows. Existing workers keep their original environment. Switching editions does not move Google sign-ins or convert a Docker worker into a Standalone VM worker. Use **Add account** to create a different worker. Keep your original data folder in place for saved sign-ins and the VM. Uninstalling the Windows app leaves this data on disk.
 
 ### Native CLI and source builds
 
-If you prefer to install the app-local CLI from a terminal, run `.\Launch.cmd install-cli` or `./Launch.command install-cli` once. This optional command downloads version 1.6.4 from Google, checks its SHA-512 digest and places it in the app’s local data directory. It leaves your system CLI and shell settings alone. Use it if your existing CLI lacks browser links. Restart AgySwarm after installation.
+If you prefer to install the app-local CLI from a terminal, run `.\Launch.cmd install-cli` or `./Launch.command install-cli` once. This optional command downloads version 1.6.6 from Google, checks its SHA-512 digest and places it in the app’s local data directory. It leaves your system CLI and shell settings alone. Use it if your existing CLI lacks browser links. Restart AgySwarm after installation.
 
 For a source checkout on any supported system, install Node.js 22.18 or newer, then run the following from the project root.
 
@@ -99,7 +101,7 @@ Use one authorized Google account per worker. AgySwarm cannot verify whether two
 
 ### Private workers without Docker
 
-Each private worker gets a separate Linux home, CLI history, D-Bus session and GNOME Keyring. Confirmed setup downloads Google's Antigravity CLI 1.6.4 and verifies the archive and Linux executable against pinned SHA-512 digests. Use trusted projects. Workers in the same Linux environment share a system user, file permissions and network access. They can reach other workers' files. Separate sign-ins do not provide a security sandbox.
+Each private worker gets a separate Linux home, CLI history, D-Bus session and GNOME Keyring. Confirmed setup downloads Google's Antigravity CLI 1.6.6 and verifies the archive and Linux executable against pinned SHA-512 digests. Use trusted projects. Workers in the same Linux environment share a system user, file permissions and network access. They can reach other workers' files. Separate sign-ins do not provide a security sandbox.
 
 #### Windows Standalone
 
@@ -135,6 +137,14 @@ Clear **Keep me signed in** before connecting for a temporary session. Temporary
 
 - **This computer** uses the native CLI and can reuse your [operating system’s Antigravity sign-in](https://antigravity.google/docs/install/?tab=cli). AgySwarm allows one native worker. Follow the [Windows steps](#sign-in-on-windows) or use **System check → Install for AgySwarm only** if needed. Choose **Sign in with Google** to use the default browser. **Use another browser** opens a terminal for manual code entry.
 - **Docker** needs a running local Docker Linux engine. Start Docker Desktop in Linux container mode. Choose **Get Google sign-in link**, then create or unlock this worker's keyring in the terminal. Choose **Open Google sign-in** and paste Google's code only into the official CLI terminal. Keep the passphrase for future unlocks. **Stop container** locks the keyring and keeps the worker's volume. [Docker setup and limits](docker/README.md)
+
+## Choose a model
+
+**Refresh** in worker details reads that account’s model list from `agy models`. Select a worker’s preferred model, override it for a turn, or use **CLI default**. Each recipient can use a different model. If a saved selection disappears, refresh and choose one the account currently lists. Custom identifiers pass through to the CLI.
+
+The offline demo uses **Gemini Neon**, **Gemini Helium**, **Gemini Carbon** and **Gemini Hydrogen**. Google’s [model guide](https://antigravity.google/docs/models/) lists Neon and Helium with context windows of up to 512K tokens. The figure is a ceiling. The app reports token usage separately and does not estimate remaining context from cumulative spend.
+
+Neon, Helium and Hydrogen support Extra High (`xhigh`). Carbon offers Low, Medium and High. Where an [exact CLI model identifier](https://antigravity.google/docs/cli/headless/) already sets the effort, choose another available identifier to change it. Orchestrator uses its configured planner and executor settings. These selections depend on the worker’s account and CLI.
 
 ## Work with the agents
 
@@ -172,6 +182,11 @@ Open **Swarm settings** in the top bar. These settings are stored locally and ta
 
 - Use **Find in chat** to search the entire active thread, including messages outside the current view. Use **Chat actions** to rename a named chat or download the current thread as Markdown. An export includes all messages in that chat even when a search is active. It can include private code and prompts. Review it before sharing.
 - **Access** defaults to Plan. Edit works in the worker’s own checkout and puts the change on the board. Full access requires confirmation on every send or retry and passes [`--dangerously-skip-permissions`](https://antigravity.google/docs/cli/reference/). A native worker can execute commands as your OS user. A Docker worker can reach its profile files, mounted checkouts and the network. Review protects the normal merge path only.
+- Open **Context** before sending to preview the recent messages AgySwarm will include for each recipient. Expand a worker to inspect the excerpts. The preview is recalculated when work starts, so pending replies may change it. Project instructions and explicit file and skill selections still apply.
+
+![Context preview per worker in the offline demo](docs/context.png)
+
+- **Fresh context** skips prior chat excerpts and the previous CLI conversation for one send. Existing files, including pending edits, stay in the checkout. It resets after a successful send. Later messages can include earlier history again. Start a new chat for a lasting separation.
 - **Share context** in the recipient menu includes up to 16 earlier messages in this project and chat, with up to 1,600 characters per message. Turn it off to send each worker only its own replies and messages addressed to it. Turning it back on can share earlier messages. A resumed CLI conversation may retain more history. Use a new chat for a separate topic. Concurrent replies are independent. Send a follow-up to have the workers compare their answers.
 - **Tools → Files** attaches up to five committed text files, each up to 16 KiB. An edit follow-up uses the pending checkout’s base revision. File filters are a convenience. Check the selected content before sending it.
 - **Tools → Skills** discovers [Antigravity skills](https://antigravity.google/docs/skills/) in standard project and profile folders, including `.agents/skills`. Select up to five names. Workers are instructed to read their local copies and report unavailable skills. Put shared skills in the repository and commit them first.

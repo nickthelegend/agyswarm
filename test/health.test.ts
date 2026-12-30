@@ -1,11 +1,21 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, existsSync } from 'node:fs'
-import { join } from 'node:path'
-import { tmpdir } from 'node:os'
+import { mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync, unlinkSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+import os, { tmpdir } from 'node:os'
+import cp from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { preparePrivate } from '../src/private-host.js'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { healthCheck, installCli, managedPath, nativeStatus } from '../src/runtime.js'
+import {
+  healthCheck,
+  installCli,
+  managedPath,
+  nativeStatus,
+  previousVersion,
+  version,
+} from '../src/runtime.js'
 import { Engine } from '../src/engine.js'
 import { emptyState, load } from '../src/storage.js'
 import { sampleState } from '../src/demo.js'
@@ -17,14 +27,14 @@ test('system check verifies tool capabilities without asking for account informa
     if (bin === 'git') return 'git version 2.50.1 (Apple Git-155)'
     if (bin === 'docker') return 'linux 29.5.2'
     if (args[0] === '--help') return '--input-format stream-json --output-format\n login  Sign in'
-    return '1.6.4'
+    return '1.6.6'
   }
   const report = await healthCheck(false, probe, () => 'agy')
   assert.equal(report.demo, false)
   assert.ok(report.checks.every((c) => c.ok && !c.hint))
   assert.deepEqual(
     report.checks.map((c) => c.detail),
-    ['2.50.1', '1.6.4', 'linux 29.5.2'],
+    ['2.50.1', '1.6.6', 'linux 29.5.2'],
   )
   assert.deepEqual(seen.sort(), ['agy --help', 'agy --version', 'docker info', 'git --version'])
 })
@@ -106,7 +116,7 @@ test('native setup only checks CLI capabilities and never starts a guest or an O
   }
   const first = await nativeStatus(root, async () => assert.fail(), missing, 'win32', 'x64')
   assert.ok(!first.ready && first.canInstall)
-  assert.equal(first.sizeMB, 335)
+  assert.equal(first.sizeMB, 336)
   assert.doesNotMatch(JSON.stringify(first), /sensitive/)
   const calls: string[] = []
   const ready = await nativeStatus(
@@ -128,7 +138,7 @@ test('native setup only checks CLI capabilities and never starts a guest or an O
     'win32',
     'arm64',
   )
-  assert.ok(!older.ready && older.canInstall && older.sizeMB === 311)
+  assert.ok(!older.ready && older.canInstall && older.sizeMB === 312)
   process.env.AGYSWARM_AGY_BIN = join(root, 'managed-elsewhere')
   const pinned = await nativeStatus(root, async () => assert.fail(), missing, 'win32', 'arm64')
   assert.ok(!pinned.ready && !pinned.canInstall)
@@ -184,3 +194,61 @@ test('a saved worker error is not shown again after a restart', async (t) => {
   assert.equal(state.profiles[1].checkedAt, 1)
   await engine.close()
 })
+
+test('new local CLI installs have their own destination even with an older runtime present', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'agy releases '))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const oldPath = managedPath(root, previousVersion)
+  mkdirSync(dirname(oldPath), { recursive: true })
+  writeFileSync(oldPath, 'previous CLI fixture')
+  assert.notEqual(managedPath(root), oldPath)
+  assert.equal(managedPath(root), managedPath(root, version))
+  t.mock.method(globalThis, 'fetch', async () => new Response('corrupt fixture'))
+  await assert.rejects(installCli(root), /checksum mismatch/)
+  assert.ok(existsSync(oldPath) && !existsSync(managedPath(root)))
+})
+
+test(
+  'worker startup verifies a prior CLI only if the current version is absent',
+  { skip: process.platform === 'win32' || process.getuid?.() === 0 },
+  async (t) => {
+    const root = mkdtempSync(join(tmpdir(), 'agy releases '))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const path = (release: string) => join(root, '.local/share/agyswarm/runtime', release, 'linux-x64', 'agy')
+    const oldPath = path(previousVersion)
+    const currentPath = path(version)
+    t.mock.method(os, 'platform', () => 'linux')
+    let args: string[] = []
+    const guest = (
+      _bin: string,
+      argv: string[],
+      _opts: cp.ExecFileOptions,
+      done: (err: null, stdout: Buffer) => void,
+    ) => {
+      args = [...argv]
+      done(null, Buffer.from(argv.at(-1) === '-' ? 'linux-x64' : oldPath))
+      return {} as cp.ChildProcess
+    }
+    t.mock.method(cp, 'execFile', guest as typeof cp.execFile)
+    assert.equal(await preparePrivate(root, false), oldPath)
+    assert.doesNotMatch(args[1], /https:|curl|mkdir/)
+    // Inert files replace the real executables. Use macOS's equivalent hash tool.
+    if (process.platform === 'darwin') args[1] = 'sha512sum() { /usr/bin/shasum -a 512; }\n' + args[1]
+    const digest = (input: string) => createHash('sha512').update(input).digest('hex')
+    args[args.length - 3] = digest('old')
+    args[args.length - 1] = digest('new')
+    const check = () =>
+      cp.spawnSync('/bin/bash', args, { env: { HOME: root }, encoding: 'utf8', timeout: 3000 })
+    mkdirSync(dirname(oldPath), { recursive: true })
+    writeFileSync(oldPath, 'old', { mode: 0o700 })
+    assert.equal(check().stdout.trim(), oldPath)
+    mkdirSync(dirname(currentPath), { recursive: true })
+    writeFileSync(currentPath, 'invalid', { mode: 0o700 })
+    assert.notEqual(check().status, 0)
+    writeFileSync(currentPath, 'new')
+    assert.equal(check().stdout.trim(), currentPath)
+    unlinkSync(currentPath)
+    writeFileSync(oldPath, 'invalid')
+    assert.notEqual(check().status, 0)
+  },
+)

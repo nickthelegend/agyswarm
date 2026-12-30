@@ -10,6 +10,9 @@ import { Engine } from '../dist/src/engine.js'
 import { sampleState } from '../dist/src/demo.js'
 import { emptyState } from '../dist/src/storage.js'
 import { testUsage } from './usage-test.mjs'
+import { version as cliVersion } from '../dist/src/cli-version.js'
+import { testModels } from './models-test.mjs'
+import { testContext } from './context-test.mjs'
 import { testSettings } from './settings-test.mjs'
 import { testInstall } from './install-test.mjs'
 const shots = process.env.AGYSWARM_SHOTS
@@ -175,7 +178,7 @@ async function windowsProfiles({ page, button, capture, engine }) {
     assert.ok(worker, 'Unknown worker for ' + name)
     const { id } = worker
     if (name === 'native-status')
-      return send({ platform: 'win32', ready: installed, canInstall: !installed, sizeMB: 311 })
+      return send({ platform: 'win32', ready: installed, canInstall: !installed, sizeMB: 312 })
     if (name === 'login-link') {
       if (waiting !== id) return send({ waiting: false })
       if (!finish) return send({ waiting: true, mode: 'browser', url: googleLink })
@@ -242,7 +245,7 @@ async function windowsProfiles({ page, button, capture, engine }) {
       await install.waitFor()
       assert.equal(installed, false)
       assert.deepEqual(calls, [])
-      assert.match(await page.locator('body').innerText(), /311 MB/)
+      assert.match(await page.locator('body').innerText(), /312 MB/)
       await install.click()
     }
     await create.waitFor()
@@ -378,6 +381,8 @@ async function visit(width, data, scenario) {
 }
 try {
   for (const width of [390, 1440]) {
+    await visit(width, sampleState(), testModels)
+    await visit(width, sampleState(), testContext)
     await visit(width, sampleState(), testSettings)
     await visit(width, sampleState(), testUsage)
     await visit(width, emptyState(), testInstall)
@@ -395,7 +400,7 @@ try {
         await mockLogin(page, engine, 'browser')
         await page.route('**/api/native-status', (route) =>
           route.fulfill({
-            json: { platform: 'win32', canInstall: !installs, ready: !!installs, sizeMB: 335 },
+            json: { platform: 'win32', canInstall: !installs, ready: !!installs, sizeMB: 336 },
           }),
         )
         await page.route('**/api/install-cli', (route) => {
@@ -575,7 +580,7 @@ try {
       await capture('setup')
       const checks = [
         { id: 'git', name: 'Git', ok: true, detail: '2.50.1' },
-        { id: 'agy', name: 'Antigravity CLI', ok: true, detail: '1.6.4' },
+        { id: 'agy', name: 'Antigravity CLI', ok: true, detail: cliVersion },
         { id: 'docker', name: 'Docker', ok: false, detail: 'Unavailable', hint: 'Start Docker Desktop' },
       ]
       await page.route('**/api/doctor', (route) =>
@@ -607,7 +612,7 @@ try {
         await page.getByText(/Installed. Close AgySwarm/).waitFor()
         assert.equal(requests, 1)
       }
-      checks[1] = { id: 'agy', name: 'Antigravity CLI', ok: true, detail: '1.6.4' }
+      checks[1] = { id: 'agy', name: 'Antigravity CLI', ok: true, detail: cliVersion }
       checks[2] = { id: 'docker', name: 'Docker', ok: true, detail: 'linux 29.5.2' }
       await button('Check again').click()
       await page.getByText(/linux 29.5.2/).waitFor()

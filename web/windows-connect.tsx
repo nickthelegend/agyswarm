@@ -78,7 +78,7 @@ export function WindowsConnect({
   }, [installed, preparing, busy, polling, prepare, inspect])
   const progress = useCliInstall(() => {
     if (!demo) void prepare('status', inspect)
-  })
+  }, !!preparing)
 
   const reset = useCallback(() => {
     attempt.current++

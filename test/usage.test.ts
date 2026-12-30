@@ -14,7 +14,11 @@ test('report covers live and completed turns but not the waiting queue', () => {
     report.workers.map((w) => w.name),
     ['Echo', 'Atlas', 'Orbit', 'Nova'],
   )
-  assert.equal(report.models[0].usage.total, 69479)
+  assert.equal(report.models[0].usage.total, 35054)
+  assert.deepEqual(
+    report.models.map((r) => r.name),
+    ['Gemini Carbon', 'Gemini Neon', 'Gemini Hydrogen', 'Gemini Helium'],
+  )
   assert.equal(
     report.workers.reduce((total, w) => total + w.usage.total!, 0),
     report.usage.total,

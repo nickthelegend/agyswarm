@@ -1,3 +1,5 @@
+import { previewHistory } from './history.js'
+import { modelEffort } from './catalog.js'
 import { manageAccount, requireWindowsHelper, userPattern } from './windows.js'
 import { healthCheck, installCli, managedPath, nativeStatus } from './runtime.js'
 import { fileContext, searchFiles } from './context.js'
@@ -387,7 +389,8 @@ export class Engine {
       seen.add(p.id)
       const effort = field(item.effort, 'effort', 10, true)
       if (!efforts.includes(effort)) throw new Error('Invalid reasoning effort.')
-      return { agent: p.id, model: model(item.model ?? p.model), effort }
+      const selected = model(item.model ?? p.model)
+      return { agent: p.id, model: selected, effort: modelEffort(selected, effort) }
     })
   }
   private task(project: string, w: Worker, prompt: string, title: string, mode: Task['mode']): Task {
@@ -780,6 +783,8 @@ export class Engine {
                 (s.threads ?? []).filter((item) => item.project === project),
                 data.thread,
               ).id
+        if (data.freshContext !== undefined && typeof data.freshContext !== 'boolean')
+          throw new Error('Choose whether to start with fresh context.')
         const access = data.access ?? 'plan'
         if (access !== 'plan' && access !== 'edit' && access !== 'full')
           throw new Error('Choose a valid access mode.')
@@ -820,6 +825,7 @@ export class Engine {
             skills,
             files,
             shareContext: data.shareContext !== false,
+            freshContext: data.freshContext === true || undefined,
           })
           s.tasks.push(t)
           s.messages.push({
@@ -1075,23 +1081,15 @@ export class Engine {
       )
     }
     if (t.message) {
-      const chat = this.state.messages.filter(
-        (m) => m.project === t.project && (m.thread ?? 'main') === (t.thread ?? 'main'),
+      const context = previewHistory(
+        this.state,
+        t.project,
+        t.thread ?? 'main',
+        t.agent,
+        t.shareContext !== false,
+        !!t.freshContext,
+        t.message,
       )
-      const history = chat
-        .slice(
-          0,
-          chat.findIndex((m) => m.id === t.message),
-        )
-        .filter(
-          (m) =>
-            m.text && (t.shareContext !== false || m.sender === t.agent || m.recipients?.includes(t.agent)),
-        )
-        .slice(-16)
-      const context = history.map((m) => ({
-        from: m.sender === 'user' ? 'User' : this.profile(m.sender).name,
-        text: m.text.slice(-1600),
-      }))
       return (
         'You are ' +
         this.profile(t.agent).name +
@@ -1172,6 +1170,7 @@ export class Engine {
             t.tree = prior.tree
             // Never carry a broader conversation or permission mode into a restricted follow-up.
             if (
+              !t.freshContext &&
               t.shareContext === prior.shareContext &&
               t.access === prior.access &&
               turn.model === last(prior).model
@@ -1213,7 +1212,10 @@ export class Engine {
         signal,
         model: turn.model,
         effort: t.effort,
-        conversationId: p.runner === 'windows' || p.runner === 'standalone' ? undefined : t.conversationId,
+        conversationId:
+          t.freshContext || p.runner === 'windows' || p.runner === 'standalone'
+            ? undefined
+            : t.conversationId,
         finalOnly: !!t.workers,
         onEvent: (event) => {
           if (event.type === 'text') {

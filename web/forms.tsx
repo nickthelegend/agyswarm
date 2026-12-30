@@ -406,7 +406,7 @@ function CliConnect({ profile, demo, onLocal }: ConnectProps) {
     })
   const progress = useCliInstall(() => {
     if (needsCli) retry()
-  })
+  }, !!preparing)
   const login = (next: LoginMode) =>
     void run(next, async () => {
       reset()

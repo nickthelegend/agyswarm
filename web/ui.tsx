@@ -13,8 +13,10 @@ import {
 } from 'lucide-react'
 import type { Profile, Task, Turn, Usage } from '../src/model.js'
 import { usageOf } from '../src/model.js'
+import { describeModel } from '../src/catalog.js'
 import { notify } from './api.js'
 import { duration, exact } from './lib.js'
+import './model-guide.css'
 
 /** A flight formation that reads as an A: one lead, the rest following. */
 export function Mark({ size = 22 }: { size?: number }) {
@@ -134,6 +136,37 @@ export function Select({ children, ...props }: SelectHTMLAttributes<HTMLSelectEl
 
 const CUSTOM = '::custom'
 
+/** Human name alongside the raw slug, for known CLI IDs only. */
+function optionLabel(model: string): string {
+  const known = describeModel(model)
+  return known && known.name && known.name !== model ? `${known.name} · ${model}` : model
+}
+
+/** Compact guidance line: documented ceiling and effort, when known. */
+function ModelGuide({ model }: { model: string }) {
+  const known = model.trim() ? describeModel(model.trim()) : undefined
+  if (!known) return null
+  const parts: string[] = []
+  if (known.window) parts.push(`Up to ${known.window} context tokens`)
+  if (known.fixed) parts.push(`${known.fixed} effort`)
+  else if (known.efforts && known.efforts.length) {
+    const e = known.efforts
+    parts.push(e.length > 1 ? `${e[0]}–${e[e.length - 1]} effort` : `${e[0]} effort`)
+  }
+  if (known.efforts?.length === 0) parts.push('Default effort only')
+  if (!parts.length) return null
+  return (
+    <small className="model-guide">
+      {parts.map((part, index) => (
+        <span key={index}>
+          {index > 0 && <span className="sep">·</span>}
+          {part}
+        </span>
+      ))}
+    </small>
+  )
+}
+
 /** Discovered models when the CLI reports them, any name when it doesn't. */
 export function ModelField(props: {
   models: string[]
@@ -143,51 +176,67 @@ export function ModelField(props: {
   onChange: (model: string) => void
 }) {
   const { models, value, label, id, onChange } = props
-  const [typing, setTyping] = useState(value !== '' && !models.includes(value))
+  const choices = [...new Set(models)].filter(Boolean)
+  const [typing, setTyping] = useState(false)
   if (typing)
     return (
-      <span className="custom-model">
-        <input
-          id={id}
-          className="input mono"
-          aria-label={label}
-          placeholder="Model name"
-          maxLength={120}
-          spellCheck={false}
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-        />
-        <button
-          type="button"
-          className="icon-button"
-          aria-label="Choose from the model list"
-          onClick={() => {
-            onChange('')
-            setTyping(false)
-          }}
-        >
-          <X size={16} />
-        </button>
+      <span className="model-field">
+        <span className="custom-model">
+          <input
+            id={id}
+            className="input mono"
+            aria-label={label}
+            placeholder="Model name"
+            maxLength={120}
+            spellCheck={false}
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+          />
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Choose from the model list"
+            onClick={() => {
+              onChange('')
+              setTyping(false)
+            }}
+          >
+            <X size={16} />
+          </button>
+        </span>
+        <ModelGuide model={value} />
       </span>
     )
+  const stale = value !== '' && !choices.includes(value)
   return (
-    <Select
-      id={id}
-      aria-label={label}
-      value={value}
-      onChange={(event) => {
-        if (event.target.value === CUSTOM) {
-          onChange('')
-          setTyping(true)
-        } else onChange(event.target.value)
-      }}
-    >
-      <option value="">CLI default model</option>
-      {models.map((model) => (
-        <option key={model}>{model}</option>
-      ))}
-      <option value={CUSTOM}>Enter a model…</option>
-    </Select>
+    <span className="model-field">
+      <Select
+        id={id}
+        aria-label={label}
+        value={value}
+        onChange={(event) => {
+          if (event.target.value === CUSTOM) {
+            if (!stale) onChange('')
+            setTyping(true)
+          } else onChange(event.target.value)
+        }}
+      >
+        <option value="">CLI default model</option>
+        {stale && <option value={value}>{optionLabel(value)}</option>}
+        {choices.map((model) => (
+          <option key={model} value={model}>
+            {optionLabel(model)}
+          </option>
+        ))}
+        <option value={CUSTOM}>Enter a model…</option>
+      </Select>
+      {stale && (
+        <small className="model-stale">
+          <code>{value}</code> — not in this worker’s model list.
+        </small>
+      )}
+      <ModelGuide model={value} />
+    </span>
   )
 }
 

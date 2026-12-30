@@ -958,3 +958,54 @@ test('two Standalone turns can overlap without blocking native work, then the th
   assert.equal(calls.length, 4)
   assert.ok(ids.every((id) => task(id).status === 'done'))
 })
+
+test('fresh context omits prior exchanges and CLI memory, retains instructions, files and review checkout', async (t) => {
+  const calls: AgyOptions[] = []
+  const { action, engine, project, first, state } = await setup(t, async (options) => {
+    calls.push(options)
+    options.onEvent({ type: 'conversation', id: 'context-' + calls.length })
+    options.onEvent({ type: 'text', text: 'reply-' + calls.length })
+    if (calls.length === 1) writeFileSync(join(options.cwd, 'work.txt'), 'in progress')
+  })
+  const turn = { project, workers: [first], access: 'edit', text: 'previous subject' }
+  await action('swarm-settings', { project, instructions: 'Always run tests.', maxParallel: 0 })
+  await action('chat', turn)
+  await engine.idle()
+  await assert.rejects(action('chat', { ...turn, freshContext: 'true' }), /fresh context/)
+  await action('chat', { ...turn, text: 'new direction', freshContext: true, files: ['app.txt'] })
+  await engine.idle()
+  assert.equal(calls.length, 2)
+  const next = calls[1]
+  assert.equal(next.conversationId, undefined)
+  assert.equal(next.cwd, calls[0].cwd)
+  assert.equal(readFileSync(join(next.cwd, 'work.txt'), 'utf8'), 'in progress')
+  assert.match(next.prompt, /Always run tests/)
+  assert.match(next.prompt, /new direction/)
+  assert.match(next.prompt, /original/)
+  assert.doesNotMatch(next.prompt, /previous subject|reply-1/)
+  assert.equal(state.tasks.at(-1)?.freshContext, true)
+  assert.ok(state.messages.some((m) => m.text === 'previous subject'))
+  await action('chat', { ...turn, text: 'continue' })
+  await engine.idle()
+  assert.equal(calls[2].conversationId, 'context-2')
+  assert.match(calls[2].prompt, /new direction/)
+})
+
+test('model-specific effort conflicts fail before queueing, while pinned levels avoid duplicate flags', async (t) => {
+  const calls: AgyOptions[] = []
+  const { engine, launch, first, state } = await setup(t, async (options) => {
+    calls.push(options)
+    options.onEvent({ type: 'text', text: 'done' })
+  })
+  const worker = { ...first, model: 'gemini-4-neon-xhigh' }
+  await assert.rejects(launch('Conflict', 'plan', [worker]), /already sets/)
+  await assert.rejects(
+    launch('Wrong effort', 'plan', [{ ...worker, model: 'gemini-pro-orchestrator' }]),
+    /supported effort/,
+  )
+  assert.equal(state.tasks.length, 0)
+  await launch('Test', 'plan', [{ ...worker, effort: 'xhigh' }])
+  await engine.idle()
+  assert.equal(calls[0].model, worker.model)
+  assert.equal(calls[0].effort, '')
+})

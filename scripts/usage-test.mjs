@@ -24,7 +24,17 @@ export async function testUsage({ page, button, capture, engine }) {
   await button('Usage').click()
   await settings.waitFor()
   await checkTotal('87,413')
-  for (const count of ['65,558', '21,855', '40,208', '6,991', '35,054', '69,479'])
+  for (const count of [
+    '65,558',
+    '21,855',
+    '40,208',
+    '6,991',
+    '35,054',
+    'Gemini Carbon',
+    'Gemini Neon',
+    'Gemini Helium',
+    'Gemini Hydrogen',
+  ])
     assert.ok((await dashboard.innerText()).includes(count), count)
   await checkLayout('usage')
   const theme = async (label) => {

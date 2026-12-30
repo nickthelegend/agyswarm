@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, CircleAlert, CircleDashed, Download, MonitorCheck, Power, RefreshCw } from 'lucide-react'
 import type { Edition, Profile } from '../src/model.js'
+import { version } from '../src/cli-version.js'
 import { call, notify, useAction, useSwarm } from './api.js'
 import { InstallProgress } from './install-progress.js'
 import type { CliInstall } from './install-progress.js'
@@ -52,15 +53,21 @@ export function install(): Promise<Installed> {
  * The running install, whichever tab started it. `onEnd` runs when one this page isn't waiting
  * on stops, since its result went elsewhere. It should only look again, never install.
  */
-export function useCliInstall(onEnd: () => void): CliInstall | undefined {
+export function useCliInstall(onEnd: () => void, checking = false): CliInstall | undefined {
   const progress = useSwarm().state?.cliInstall
   const active = !!progress
   const seen = useRef(false)
   useEffect(() => {
-    const ended = seen.current && !active
-    seen.current = active
-    if (ended && !installing) onEnd()
-  }, [active, onEnd])
+    // A probe started during a download can still return "missing" after
+    // installation. useAction drops overlapping calls. Keep this check pending
+    // until that earlier probe finishes and can no longer replace our answer.
+    if (active) {
+      seen.current = !installing
+    } else if (seen.current && !checking) {
+      seen.current = false
+      if (!installing) onEnd()
+    }
+  }, [active, checking, onEnd])
   return progress
 }
 
@@ -211,7 +218,7 @@ function Health(props: { profiles: Profile[]; demo: boolean; desktop: boolean; e
   useEffect(() => {
     void check()
   }, [check])
-  const progress = useCliInstall(() => void check())
+  const progress = useCliInstall(() => void check(), !!busy)
 
   const loading = !!busy || (!report && !error)
   const checks = report?.checks ?? []
@@ -373,8 +380,8 @@ function Install({
     return (
       <div className="health-confirm" role="group" aria-label="Install Antigravity CLI">
         <p id={id}>
-          Downloads Antigravity CLI 1.6.4 from Google. It stays in AgySwarm’s data folder and doesn’t change
-          your shell.
+          Downloads Antigravity CLI {version} from Google. It stays in AgySwarm’s data folder and doesn’t
+          change your shell.
         </p>
         <Problem>{error}</Problem>
         <div className="actions">

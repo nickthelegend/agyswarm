@@ -26,4 +26,4 @@ Preserve Loom’s navigation, task board, thread, inspector, type and status con
 
 ## Evidence
 
-The reference is nickthelegend/loom at a7025398253267d38e1eb41c06a2d5a377b640fa. The older native adapter targets 1.5.20. The app-local installation uses 1.6.4. Usage and plan details vary by CLI version and account. Simulations must always be identified.
+The reference is nickthelegend/loom at a7025398253267d38e1eb41c06a2d5a377b640fa. The older native adapter targets 1.5.20. The app-local installation uses 1.6.6. Usage and plan details vary by CLI version and account. Simulations must always be identified.

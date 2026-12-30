@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { existsSync } from 'node:fs'
-import { doctor, installCli, managedPath } from './runtime.js'
+import { doctor, installCli, managedPath, previousVersion } from './runtime.js'
 import { parseArgs } from 'node:util'
 import { resolve } from 'node:path'
 import { dataDir, load, lock, profileDir } from './storage.js'
@@ -46,8 +46,13 @@ async function main() {
   }
   const root = values.home ? resolve(values.home) : dataDir
   if (positionals[0] === 'install-cli') return installCli(root)
-  if (!process.env.AGYSWARM_AGY_BIN && existsSync(managedPath(root)))
-    process.env.AGYSWARM_AGY_BIN = managedPath(root)
+  if (!process.env.AGYSWARM_AGY_BIN) {
+    // Keep working installations from v0.5.0 available after the version bump.
+    const executable = [managedPath(root), managedPath(root, previousVersion)].find((path) =>
+      existsSync(path),
+    )
+    if (executable) process.env.AGYSWARM_AGY_BIN = executable
+  }
   if (positionals[0] === 'doctor') return doctor()
   if (positionals[0] === 'login') {
     const p = load(root).profiles.find((p) => p.id === positionals[1])

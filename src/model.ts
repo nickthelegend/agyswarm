@@ -68,6 +68,7 @@ export type Task = {
   thread?: string
   access?: 'plan' | 'edit' | 'full'
   shareContext?: boolean
+  freshContext?: boolean
   skills?: string[]
   files?: string[]
   superseded?: boolean

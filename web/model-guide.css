@@ -1,0 +1,30 @@
+/* Model select/input and its guidance share one worker flex child. */
+.model-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.model-guide {
+  display: block;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.model-guide .sep {
+  color: var(--muted);
+  padding: 0 2px;
+}
+.worker > .model-field + .select {
+  align-self: flex-start;
+}
+.model-stale {
+  display: block;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--warn);
+  overflow-wrap: anywhere;
+}
+.model-stale code {
+  color: var(--foreground);
+}

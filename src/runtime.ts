@@ -11,41 +11,41 @@ import { pipeline } from 'node:stream/promises'
 import { dockerStatus } from './docker-health.js'
 import type { State } from './model.js'
 import { agyBin } from './agy.js'
+import { version } from './cli-version.js'
+export { version, previousVersion } from './cli-version.js'
 const exec = promisify(execFile)
-export const version = '1.6.4'
-export const source =
-  'https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.4-4620199824064512/'
+export const source = `https://storage.googleapis.com/antigravity-public/antigravity-cli/${version}-5246849309868032/`
 export const binaries: Record<string, [string, string]> = {
   'linux-x64': [
     'linux-x64/cli_linux_x64.tar.gz',
-    'ec5844c3130cd78b9ccdb10ec9bf6f6ec960933b4cc3efe7c23c6a80b4635591d2a4b3cc9d8e25c5afe0b60adddca3452cbea67112bade42f09240ad5e1d3272',
+    'c094bc26f28e5fe1808ad9dc68362cb1e3d3baa02ddbc7431da85aee76a240887556cb34f412810cc953851b32e5cb9667013795d574b1bcfbb637c89f49c96a',
   ],
   'linux-arm64': [
     'linux-arm/cli_linux_arm64.tar.gz',
-    '4ccca64dd7eb8aafcc0513350f4d7f3b46c71c2a71751eca329a0c492b4c59fe627d9e741786dcba0fb02c70143747392eb1380573ce0629690868afee409265',
+    'cadbc20a94043e7fd7d0c5441bdb98f8545171e8f9aa4f6cd68656278e12d6a9b1853928e26e334133bd6f0ecf25aaa74622f2f76960ee92f308c342e648e900',
   ],
   'darwin-arm64': [
     'darwin-arm/cli_mac_arm64.tar.gz',
-    'e250fdfbb7203499e66f1516668378a42695ce4500808cfc2bed571579c0f567d66fd7918c60782021685642cf4ac1ccb371f8785e5b3c69b6ea97b6b43c31e9',
+    '664171a394974cad3fe068cc7bb3b3885afe2e4faf3bb65f1f3c296b9d2d764a984d763c5d7920ad107ebd30a49f9fe58761222b8d0d5bc9c38315f2eb69af4c',
   ],
   'darwin-x64': [
     'darwin-x64/cli_mac_x64.tar.gz',
-    '722eef2cb110c311eda0ea161cc87234d87591f52c3af3c87f4f1c64071fd4cbcf273ac4f4670f06d2f17dfc2dfaa493c0eccf3b672d58e97453da4eddc68d3e',
+    '88f5fd32f372ec3e2dff68422e1348b72e645546c633e53828d42b2741ebdd8e6d4d16bd8e2907909337c3f6345aa9b96dadc840b4796867f7d5f292e9e651ea',
   ],
   'win32-x64': [
     'windows-x64/cli_windows_x64.exe',
-    '23a63ac81eac53b55b62f41638b684a38c80a961a875999e71a14279e6e338582264a270c1fa09871006522839c3af8dd1e22a980f14e6e6728c90fced14bb2c',
+    'd523075eb4d32d77123586ede7f22d1d806977f969ce946b13233463a182ac24a8530e1c5e320192fb5db1845870a292454eca1788b095656fd32d7af5026f1b',
   ],
   'win32-arm64': [
     'windows-arm/cli_windows_arm64.exe',
-    '341f64047dc01d631ff023af9f739989812cd476f9d5137e1e986a286154308f57fdf298b05fe659db6fb5d92cc0cde8ef722db683bce0fc1a2c5f8f05a6ab2d',
+    '6c1cf8ff0cc304cf70dab97436275a5b61cf8b1d4caca8a943780278c897633c42bf29b19435b586a0dcd821ca941d963fbb5c8d96ab89cba927047c14eb3b48',
   ],
 }
-export function managedPath(root: string) {
+export function managedPath(root: string, release: string = version) {
   return join(
     root,
     'runtime',
-    version,
+    release,
     process.platform + '-' + process.arch,
     process.platform === 'win32' ? 'agy.exe' : 'agy',
   )
@@ -180,8 +180,9 @@ export async function nativeStatus(
   sizeMB?: number
   error?: string
 }> {
-  const sizeMB =
-    platform === 'win32' ? (arch === 'x64' ? 335 : arch === 'arm64' ? 311 : undefined) : undefined
+  // Content-Length of the two pinned Windows executables, rounded for setup.
+  const bytes = arch === 'x64' ? 335_930_880 : arch === 'arm64' ? 311_770_320 : undefined
+  const sizeMB = platform === 'win32' && bytes ? Math.ceil(bytes / 1e6) : undefined
   const canInstall = Boolean(sizeMB && !process.env.AGYSWARM_AGY_BIN && !existsSync(managedPath(root)))
   const unavailable = {
     platform,

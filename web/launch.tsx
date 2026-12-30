@@ -1,7 +1,8 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { ArrowUp, Code, Plus, Telescope, Waypoints } from 'lucide-react'
 import type { Profile, Project, State, Task, Worker } from '../src/model.js'
 import { efforts } from '../src/model.js'
+import { describeModel } from '../src/catalog.js'
 import { call, useAction } from './api.js'
 import { isReady } from './lib.js'
 import { Avatar, ModelField, Problem, Select, Spinner } from './ui.js'
@@ -28,11 +29,39 @@ const strategies = [
 type Choice = { model: string; effort: string }
 export type WorkerOptions = Record<string, Choice | undefined>
 
+const labelFor = (option: string) =>
+  option ? option[0].toUpperCase() + option.slice(1) + ' effort' : 'Default effort'
+
+/**
+ * What the effort selector may offer for a model. `fixed` means the slug
+ * already encodes effort (sent effort is always ''); `options === null` means
+ * the model is unknown/custom and keeps the full set of effort choices.
+ */
+function effortChoices(model: string): { fixed?: string; options: string[] | null } {
+  const info = describeModel(model.trim())
+  if (info?.fixed) return { fixed: info.fixed, options: [''] }
+  if (info?.efforts) {
+    const allowed = info.efforts
+    return { options: allowed.includes('') ? allowed : ['', ...allowed] }
+  }
+  return { options: null }
+}
+
+/** Drop an effort the chosen model can't honour, keeping valid ones intact. */
+function normalizeEffort(model: string, effort: string): string {
+  const { fixed, options } = effortChoices(model)
+  if (fixed) return ''
+  if (options === null) return effort
+  return options.includes(effort) ? effort : ''
+}
+
 /** Each account starts on its preferred model until someone picks another. */
 export const workersFor = (profiles: Profile[], ids: string[], options: WorkerOptions): Worker[] =>
   ids.flatMap((id) => {
     const profile = profiles.find((item) => item.id === id)
-    return profile ? [{ agent: id, model: profile.model, effort: '', ...options[id] }] : []
+    if (!profile) return []
+    const base = { agent: id, model: profile.model, effort: '', ...options[id] }
+    return [{ ...base, effort: normalizeEffort(base.model, base.effort) }]
   })
 
 export function WorkerRows(props: {
@@ -42,11 +71,23 @@ export function WorkerRows(props: {
   onChange: (agent: string, value: Choice) => void
 }) {
   const { profiles, workers, named, onChange } = props
+
+  // Workers may arrive from the queue editor with efforts left stale by a model
+  // (agent) change; nudge the parent back to a valid choice. Idempotent: once
+  // normalized the value is stable, so this can't loop.
+  useEffect(() => {
+    for (const { agent, model, effort } of workers) {
+      const next = normalizeEffort(model, effort)
+      if (next !== effort) onChange(agent, { model, effort: next })
+    }
+  }, [workers, onChange])
+
   return (
     <div className="workers">
       {workers.map(({ agent, model, effort }) => {
         const profile = profiles.find((item) => item.id === agent)
         if (!profile) return null
+        const { fixed, options } = effortChoices(model)
         return (
           <div key={agent} className="worker">
             {named && <span className="worker-name">{profile.name}</span>}
@@ -54,18 +95,23 @@ export function WorkerRows(props: {
               label={'Model for ' + profile.name}
               models={profile.models}
               value={model}
-              onChange={(next) => onChange(agent, { model: next, effort })}
+              onChange={(next) => onChange(agent, { model: next, effort: normalizeEffort(next, effort) })}
             />
             <Select
               aria-label={'Effort for ' + profile.name}
-              value={effort}
+              value={fixed ? '' : effort}
+              disabled={!!fixed || options?.length === 1}
               onChange={(event) => onChange(agent, { model, effort: event.target.value })}
             >
-              {efforts.map((option) => (
-                <option key={option} value={option}>
-                  {option ? option[0].toUpperCase() + option.slice(1) + ' effort' : 'Default effort'}
-                </option>
-              ))}
+              {fixed ? (
+                <option value="">{fixed[0].toUpperCase() + fixed.slice(1) + ' (fixed)'}</option>
+              ) : (
+                (options ?? efforts).map((option) => (
+                  <option key={option} value={option}>
+                    {labelFor(option)}
+                  </option>
+                ))
+              )}
             </Select>
           </div>
         )
