@@ -8,6 +8,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { setTimeout as pause } from 'node:timers/promises'
 import { Engine } from '../dist/src/engine.js'
 import { load, emptyState, profileDir } from '../dist/src/storage.js'
+import { verificationResult } from '../dist/src/verification.js'
 import { createClone } from '../dist/src/worktrees.js'
 import { command, listModels, runAgy } from '../dist/src/agy.js'
 import { installCli, managedPath } from '../dist/src/runtime.js'
@@ -23,7 +24,7 @@ let app = new Engine(root, emptyState())
 const ids = []
 process.env.AGYSWARM_TEST_HOST = 'not for workers'
 const action = (name, id, extra = {}) => app.action(name, { id, ...extra })
-async function checkFreshDesktop(users) {
+async function checkFreshDesktop(users, project) {
   const server = spawn(
     process.execPath,
     [resolve('dist/src/cli.js'), '--desktop', '--no-open', '--home', root],
@@ -50,34 +51,64 @@ async function checkFreshDesktop(users) {
     }
     assert.ok(url, 'Fresh desktop process failed to start')
     const headers = { Authorization: 'Bearer ' + url.hash.slice(5), 'Content-Type': 'application/json' }
+    async function api(name, body) {
+      const response = await fetch(new URL('/api/' + name, url), {
+        headers,
+        signal: AbortSignal.timeout(20000),
+        ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+      })
+      assert.equal(response.status, 200, 'Desktop API failed for ' + name)
+      return response.json()
+    }
     let restored = false
     for (let i = 0; i < 200; i++) {
-      const state = await (
-        await fetch(new URL('/api/state', url), { headers, signal: AbortSignal.timeout(5000) })
-      ).json()
+      const state = await api('state')
       if (
         state.profiles.length === 2 &&
-        state.profiles.every((worker, i) => worker.checkedAt && !worker.error && worker.quota === users[i])
+        state.profiles.every(
+          (worker, i) =>
+            worker.id === ids[i] &&
+            worker.windowsUser === users[i] &&
+            worker.windowsRestored === 'startup' &&
+            worker.checkedAt &&
+            !worker.error &&
+            worker.quota === users[i],
+        )
       ) {
         restored = true
         break
       }
       await pause(250)
     }
-    assert.ok(restored, 'Fresh process could not restore both workers.')
-    const quit = await fetch(new URL('/api/quit', url), {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ confirmed: true }),
-    })
-    assert.equal(quit.status, 200)
+    assert.ok(restored, 'Fresh process could not restore both workers at app startup.')
+    const { id } = await api('project', { root: project })
+    // The marker-only CLI deliberately supplies no email address.
+    const check = await api('windows-verify', { project: id, ids, confirmed: true, accountsConfirmed: true })
+    assert.ok(check.id)
+    let result
+    for (let i = 0; i < 360; i++) {
+      const state = await api('state')
+      assert.equal(state.windowsCheck?.message, check.id)
+      assert.equal(state.windowsCheck?.accounts, 'manual')
+      result = verificationResult(state)
+      if (result && result.status !== 'pending') break
+      await pause(250)
+    }
+    assert.equal(result?.status, 'parallel')
+    assert.equal(result.afterRestart, false)
+    assert.ok(result.overlapMs > 0)
+    assert.equal(readFileSync(join(project, 'original.txt'), 'utf8'), 'original')
+    assert.ok(!existsSync(join(project, 'output.txt')))
+    await api('quit', { confirmed: true })
     const timer = setTimeout(() => server.kill(), 10000)
     try {
       assert.equal((await closed)[0], 0)
     } finally {
       clearTimeout(timer)
     }
-    console.log('A new desktop process restored both profiles via the dashboard and quit cleanly.')
+    console.log(
+      'A new desktop process restored both profiles, verified overlapping synthetic Plan turns and quit cleanly.',
+    )
   } finally {
     if (server.exitCode === null) server.kill()
   }
@@ -138,7 +169,14 @@ try {
   }
   assert.ok(!readFileSync(join(root, 'state.json'), 'utf8').includes('synthetic'))
   await app.close()
-  await checkFreshDesktop(users)
+  const project = join(root, 'QA project')
+  mkdirSync(project)
+  const git = (...args) => execFileSync('git', ['-C', project, ...args], { windowsHide: true })
+  git('init', '-q')
+  writeFileSync(join(project, 'original.txt'), 'original')
+  git('add', '.')
+  git('-c', 'user.name=QA', '-c', 'user.email=qa@localhost', 'commit', '-qm', 'initial')
+  await checkFreshDesktop(users, project)
   app = new Engine(root, load(root))
   assert.ok(app.state.profiles.every((p) => !p.checkedAt))
   await app.restoreSignIns()
@@ -148,13 +186,6 @@ try {
     assert.deepEqual(p.models, ['qa-model'])
   }
   console.log('Restored different synthetic Credential Manager markers from two persistent Windows profiles.')
-  const project = join(root, 'QA project')
-  mkdirSync(project)
-  const git = (...args) => execFileSync('git', ['-C', project, ...args], { windowsHide: true })
-  git('init', '-q')
-  writeFileSync(join(project, 'original.txt'), 'original')
-  git('add', '.')
-  git('-c', 'user.name=QA', '-c', 'user.email=qa@localhost', 'commit', '-qm', 'initial')
   await Promise.all(
     ids.map(async (id, i) => {
       const home = profileDir(root, id)

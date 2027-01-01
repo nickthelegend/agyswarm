@@ -1,3 +1,7 @@
+import { uptime } from 'node:os'
+import { bindWindowsAccount, forgetWindowsAccount } from './windows-identity.js'
+import { readEdition } from './edition.js'
+import { canVerify, restoreKind, verificationResult } from './verification.js'
 import { previewHistory } from './history.js'
 import { modelEffort } from './catalog.js'
 import { manageAccount, requireWindowsHelper, userPattern } from './windows.js'
@@ -10,6 +14,7 @@ import { isIsolated } from './model.js'
 import { runtimeFor, hasPrivate, startPrivate, stopPrivate } from './private.js'
 import { listExtensions, changeMcp, type McpRequest, type Extensions } from './extensions.js'
 import { randomUUID } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import { basename, isAbsolute, join } from 'node:path'
 import { realpath } from 'node:fs/promises'
 import {
@@ -24,7 +29,16 @@ import {
   type Worker,
   type Profile,
 } from './model.js'
-import { listModels, privateSignedIn, signOutPrivate, readQuota, runAgy, type AgyOptions } from './agy.js'
+import {
+  listModels,
+  WindowsCheckUnavailable,
+  windowsRuntime,
+  privateSignedIn,
+  signOutPrivate,
+  readQuota,
+  runAgy,
+  type AgyOptions,
+} from './agy.js'
 import { dockerStatus, requireLinuxEngine, startDockerDesktop } from './docker-health.js'
 import { stopDocker } from './docker.js'
 import {
@@ -52,6 +66,8 @@ type BrowserStatus = {
 }
 function clearSession(p: Profile, error?: string) {
   p.checkedAt = undefined
+  delete p.windowsRestored
+  delete p.windowsIdentity
   p.models = []
   p.quota = p.quotaError = undefined
   p.error = error
@@ -100,6 +116,8 @@ export class Engine {
   }
   private reviewed = new Map<string, string>()
   private closing = false
+  private readonly shutdown = new AbortController()
+  private checkingPair = false
   private nativeAtStartup?: Profile
   private timer?: NodeJS.Timeout
   private saveLater() {
@@ -138,7 +156,11 @@ export class Engine {
       // A saved error describes an earlier run. Docker may be running or the CLI
       // updated since, so ask for a fresh check instead of showing it again.
       for (const p of state.profiles)
-        if (p.error || isIsolated(p.runner) || p.runner === 'windows') clearSession(p)
+        if (p.error || isIsolated(p.runner) || p.runner === 'windows') {
+          if (p.runner === 'windows' && p.remembered && !p.error && p.checkedAt)
+            p.lastWindowsReadyAt ??= p.checkedAt
+          clearSession(p)
+        }
       // Never replay a billed turn after a daemon restart.
       for (const t of state.tasks)
         if (t.status === 'running') {
@@ -222,27 +244,51 @@ export class Engine {
   private working(id: string) {
     return this.state.tasks.some((t) => t.agent === id && t.status === 'running')
   }
-  private async refreshProfile(p: Profile) {
+  private async refreshProfile(p: Profile, signal?: AbortSignal, retry = false): Promise<void> {
     p.quota = undefined
     p.quotaError = undefined
-    try {
-      p.models = await listModels(this.home(p), p.runner)
-      p.error = undefined
+    const windows = p.runner === 'windows'
+    // After boot the network can take longer than the desktop to appear.
+    // Only retry read-only checks, never OAuth, logout or a model turn.
+    const waits = retry && windows ? [2500, 5000, 10000, 20000, 30000] : []
+    for (;;) {
       try {
-        p.quota = await readQuota(this.home(p), p.runner)
+        let address: string | undefined
+        const models = await listModels(this.home(p), p.runner, signal, (value) => {
+          address = value
+        })
+        signal?.throwIfAborted()
+        if (windows) {
+          bindWindowsAccount(this.state, p, address)
+          p.remembered = true
+          p.lastWindowsReadyAt = Date.now()
+          // Quota collection is optional. Preserve the successful check even
+          // if Windows closes the app before the usage query returns.
+          this.persist()
+        }
+        p.models = models
+        p.error = undefined
+        try {
+          p.quota = await readQuota(this.home(p), p.runner, signal)
+        } catch (e) {
+          p.quotaError = message(e)
+        }
+        break
       } catch (e) {
-        p.quotaError = message(e)
+        signal?.throwIfAborted()
+        if (e instanceof WindowsCheckUnavailable && waits.length) {
+          await delay(waits.shift()!, undefined, { signal })
+          continue
+        }
+        if (windows) return clearSession(p, message(e))
+        p.error = message(e)
+        p.models = []
+        break
       }
-    } catch (e) {
-      p.error = message(e)
-      p.models = []
     }
     if (isIsolated(p.runner) && !hasPrivate(this.home(p)))
       clearSession(p, 'Private session ended. Sign in again.')
-    else {
-      p.checkedAt = Date.now()
-      if (p.runner === 'windows' && !p.error) p.remembered = true
-    }
+    else p.checkedAt = windows ? p.lastWindowsReadyAt : Date.now()
   }
 
   // Only the installed app calls this after startup. Never trust a saved
@@ -275,6 +321,10 @@ export class Engine {
       while (!this.closing && saved.length) {
         const p = saved.shift()!
         if (this.busy.has(p.id) || hasPrivate(this.home(p)) || !p.remembered) continue
+        // A manual sign-in, refresh or task can win the race while this
+        // worker waits for one of the two startup slots.
+        if (p.runner === 'windows' && (p.checkedAt || this.working(p.id) || this.browserJobs.has(p.id)))
+          continue
         await restore(p)
       }
     }
@@ -293,6 +343,8 @@ export class Engine {
     const timer = setTimeout(() => controller.abort('timeout'), 600000)
     timer.unref()
     // A previous check must not make a replacement login look successful.
+    const lastReadyAt = p.lastWindowsReadyAt
+    if (mode !== 'restore') delete p.lastWindowsReadyAt
     clearSession(p)
     const home = this.home(p)
     const done = (async () => {
@@ -300,7 +352,9 @@ export class Engine {
         this.persist()
         if (p.runner === 'windows') {
           if (!p.windowsUser) throw Error('Set up this Windows profile first.')
-          if (mode !== 'restore' && !(await privateSignedIn(home, 'windows'))) {
+          // Explicit Sign in must reach the CLI even if a stale cached
+          // identity passes --status but cannot load a model catalog.
+          if (mode !== 'restore') {
             await privateLogin(
               home,
               controller.signal,
@@ -341,11 +395,12 @@ export class Engine {
         } else if (mode !== 'restore') await browserLogin(home, controller.signal)
         controller.signal.throwIfAborted()
         // Finish even if the user closes the inspector or reloads the tab.
-        await this.refreshProfile(p)
+        const windows = p.runner === 'windows'
+        await this.refreshProfile(p, windows ? controller.signal : undefined, windows)
         controller.signal.throwIfAborted()
         if (p.error && (mode === 'restore' || isIsolated(p.runner) || p.runner === 'windows'))
           throw new Error(p.error)
-        if (p.runner === 'windows') p.remembered = true
+        if (windows && mode === 'restore') p.windowsRestored = restoreKind(lastReadyAt, Date.now(), uptime())
         if (isIsolated(p.runner)) p.remembered = mode !== 'start' || undefined
         status.checked = true
         status.error = p.error
@@ -372,6 +427,61 @@ export class Engine {
       status.error = 'Could not save the sign-in status. Check your data folder.'
     })
     return { mode: status.mode }
+  }
+
+  private requirePairSlots(pair: Profile[]) {
+    const s = this.state
+    if (this.closing) throw Error('Server is stopping.')
+    if (s.paused || s.maxParallel === 1)
+      throw Error('Resume the queue and allow at least two parallel workers.')
+    if (
+      this.checkingPair ||
+      verificationResult(s)?.status === 'pending' ||
+      pair.some(
+        (p) =>
+          !canVerify(p) ||
+          this.busy.has(p.id) ||
+          this.working(p.id) ||
+          s.tasks.some((t) => t.agent === p.id && t.status === 'queued'),
+      ) ||
+      (s.maxParallel && s.tasks.filter((t) => t.status === 'running').length + 2 > s.maxParallel)
+    )
+      throw Error('Wait for two free worker slots before testing.')
+  }
+
+  // Recheck both CLI logins immediately before the two paid turns. No
+  // address, login URL or CLI output is sent to the browser or recorded.
+  private async checkPairAccounts(pair: Profile[], confirmed: boolean) {
+    this.requirePairSlots(pair)
+    this.checkingPair = true
+    for (const p of pair) this.busy.add(p.id)
+    const hadMatchingAddresses = pair.every((p) => p.windowsIdentity === 'matched')
+    try {
+      const results = await Promise.allSettled(
+        pair.map((p) => windowsRuntime.status(this.home(p), this.shutdown.signal)),
+      )
+      this.shutdown.signal.throwIfAborted()
+      for (const [i, result] of results.entries()) {
+        const p = pair[i]
+        try {
+          if (result.status === 'rejected') throw result.reason
+          bindWindowsAccount(this.state, p, result.value)
+        } catch (error) {
+          clearSession(p, message(error))
+        }
+      }
+      const failed = pair.find((p) => p.error)
+      if (failed) throw Error(failed.name + ' — ' + failed.error)
+      if (pair.some((p) => p.windowsIdentity === 'unavailable')) {
+        if (!confirmed) throw Error('Confirm that you used two different Google accounts first.')
+        return 'manual' as const
+      }
+      return hadMatchingAddresses ? ('matched' as const) : ('reported' as const)
+    } finally {
+      this.checkingPair = false
+      for (const p of pair) this.busy.delete(p.id)
+      this.update()
+    }
   }
 
   private canDispatch(id: string) {
@@ -440,7 +550,12 @@ export class Engine {
       this.update()
       return {}
     }
-    if (name === 'doctor') return healthCheck(s.demo)
+    if (name === 'doctor') {
+      const windowsProfiles = s.profiles.some((p) => p.runner === 'windows')
+      const includeDocker =
+        s.profiles.some((p) => p.runner === 'docker') || (!windowsProfiles && readEdition() !== 'standalone')
+      return healthCheck(s.demo, undefined, undefined, { windowsProfiles, includeDocker })
+    }
     if (name === 'windows-setup' || name === 'windows-remove') {
       const p = this.profile(data.id)
       if (s.demo || p.runner !== 'windows') throw Error('Select a Windows profile outside demo mode.')
@@ -462,7 +577,7 @@ export class Engine {
         this.browserJobs.delete(p.id)
         clearSession(p)
         p.windowsUser = user
-        p.remembered = undefined
+        forgetWindowsAccount(s, p)
         this.persist()
         return { user }
       } finally {
@@ -747,7 +862,7 @@ export class Engine {
         if (name === 'stop') {
           if (p.runner === 'windows') {
             await signOutPrivate(this.home(p), p.runner)
-            p.remembered = undefined
+            forgetWindowsAccount(s, p)
           } else if (isIsolated(p.runner)) {
             if (p.remembered) {
               if (!hasPrivate(this.home(p))) throw new Error('Reconnect this worker before signing out.')
@@ -768,6 +883,35 @@ export class Engine {
         release()
         this.busy.delete(p.id)
         this.update()
+      }
+    }
+    // Checks are normal Plan chat turns. This preserves the one-worker rule,
+    // checkout isolation, pause/cancel controls and token accounting.
+    const verifying = name === 'windows-verify'
+    let afterRestart = false
+    let accounts: NonNullable<State['windowsCheck']>['accounts']
+    if (verifying) {
+      if (s.demo || data.confirmed !== true) throw Error('Confirm two live Windows Plan requests first.')
+      if (!Array.isArray(data.ids) || data.ids.length !== 2) throw Error('Choose two Windows workers.')
+      const pair = data.ids.map((id) => this.profile(id))
+      if (
+        pair.some((p) => !canVerify(p) || !userPattern.test(p.windowsUser!)) ||
+        pair[0].windowsUser!.toLowerCase() === pair[1].windowsUser!.toLowerCase()
+      )
+        throw Error('Choose two connected workers with distinct Windows profiles.')
+      this.project(data.project)
+      accounts = await this.checkPairAccounts(pair, data.accountsConfirmed === true)
+      // The user can pause, enqueue work or change parallelism while the CLI checks run.
+      this.requirePairSlots(pair)
+      afterRestart = pair.every((p) => p.windowsRestored === 'after-restart')
+      name = 'chat'
+      data = {
+        project: data.project,
+        workers: pair.map((p) => ({ agent: p.id })),
+        access: 'plan',
+        shareContext: false,
+        freshContext: true,
+        text: 'Windows profile check. Do not call tools, read files or make changes. Reply with only the word READY.',
       }
     }
     if (name === 'launch' || name === 'chat') {
@@ -801,6 +945,7 @@ export class Engine {
         if (!Array.isArray(files) || files.length > 5 || files.some((f) => typeof f !== 'string'))
           throw new Error('Choose up to five project files.')
         if (files.length && !s.demo) await fileContext(this.project(project).root, files)
+        if (verifying) s.windowsCheck = { message: id, afterRestart, accounts }
         s.messages.push({
           id,
           project,
@@ -1103,9 +1248,10 @@ export class Engine {
         prompt
       )
     }
-    // A Standalone turn uses a new guest path. The CLI scopes conversations
-    // to a checkout, so carry only this task's recent turns into that path.
-    if (this.profile(t.agent).runner === 'standalone' && t.turns.length > 1) {
+    // Windows and Standalone workers stage a new path for every turn.
+    // Carry only this task's recent turns into the new checkout.
+    const runner = this.profile(t.agent).runner
+    if ((runner === 'standalone' || runner === 'windows') && t.turns.length > 1) {
       const history = t.turns.slice(-9, -1).map(({ prompt, text }) => ({
         user: prompt.slice(-1600),
         worker: text.slice(-1600),
@@ -1201,6 +1347,7 @@ export class Engine {
           JSON.stringify(instructions) +
           '\n\nCurrent turn\n'
         : ''
+      const checking = !!t.message && s.windowsCheck?.message === t.message && t.turns.length === 1
       const args: AgyOptions = {
         fullAccess: t.access === 'full',
         skills: t.skills,
@@ -1216,7 +1363,15 @@ export class Engine {
           t.freshContext || p.runner === 'windows' || p.runner === 'standalone'
             ? undefined
             : t.conversationId,
-        finalOnly: !!t.workers,
+        finalOnly: !!t.workers || checking,
+        onStream: checking
+          ? (event) => {
+              // Store times against a common epoch, including across relaunches.
+              const at = performance.timeOrigin + performance.now()
+              if (event === 'first') turn.cliFirstMs ??= at
+              else turn.cliResultMs ??= at
+            }
+          : undefined,
         onEvent: (event) => {
           if (event.type === 'text') {
             if (turn.text.length < 250000) turn.text += event.text
@@ -1267,6 +1422,7 @@ export class Engine {
   }
   async close() {
     this.closing = true
+    this.shutdown.abort()
     const install = this.installation
     if (install?.progress.phase === 'downloading')
       install.controller.abort(new Error('CLI download canceled.'))

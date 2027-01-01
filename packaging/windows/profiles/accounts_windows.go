@@ -149,6 +149,36 @@ type acctEnvelope struct {
 	Sealed []byte
 }
 
+// A setup retry may start while the previous elevated helper is still
+// rolling back. Keep a kernel object alive through that decision, including
+// when UAC runs as a different administrator. Never wait on an existing
+// object. Closing the last handle (even on process exit) releases the claim.
+func (s acctScope) claimSetup() (func(), error) {
+	name := "Global\\AgySwarm-setup-" + acctHash(s.owner+"\x00"+s.binding)
+	h, err := windows.CreateMutex(nil, false, windows.StringToUTF16Ptr(name))
+	if err != nil {
+		if h != 0 {
+			windows.CloseHandle(h)
+		}
+		return nil, acctIPC
+	}
+	return func() { windows.CloseHandle(h) }, nil
+}
+
+// The pending copy has the same protected scope as the final record, but
+// launch and sign-in can only read the final name. Never replace a record.
+func (s acctScope) pending() acctScope {
+	s.file += ".pending"
+	return s
+}
+
+func (s acctScope) moveRecord(to string) error {
+	if windows.MoveFileEx(windows.StringToUTF16Ptr(s.file), windows.StringToUTF16Ptr(to), windows.MOVEFILE_WRITE_THROUGH) != nil {
+		return acctStorage
+	}
+	return nil
+}
+
 func (s acctScope) store(id acctIdentity) error {
 	if err := s.verify(id); err != nil {
 		return acctInvalid
@@ -322,6 +352,11 @@ func (id acctIdentity) authenticate() error {
 // Authenticate only an exact managed account. A reused name, an account
 // promoted to administrator, or a changed password must never be deleted.
 func (s acctScope) remove(id acctIdentity) error {
+	release, err := s.claimSetup()
+	if err != nil {
+		return err
+	}
+	defer release()
 	if s.verify(id) != nil || id.authenticate() != nil {
 		return acctInvalid
 	}
@@ -340,6 +375,11 @@ func (s acctScope) deleteVerified(id acctIdentity) error {
 }
 
 func (s acctScope) create(commit func(acctIdentity) error) (err error) {
+	release, err := s.claimSetup()
+	if err != nil {
+		return err
+	}
+	defer release()
 	for range 4 {
 		id := acctIdentity{User: "Agy-" + acctRandom(8), Password: "Aw7!" + acctRandom(32)}
 		password := windows.StringToUTF16(id.Password)
@@ -528,7 +568,10 @@ func (s acctScope) transactIPC(action string, id acctIdentity) error {
 	if action == "create" {
 		// The elevated process waits for this acknowledgement. Disconnecting
 		// (including parent exit) before it arrives rolls back the new account.
-		if err = s.store(reply.Account); err != nil {
+		if _, err = s.read(); !errors.Is(err, os.ErrNotExist) {
+			return acctInvalid
+		}
+		if err = s.pending().store(reply.Account); err != nil {
 			return err
 		}
 		if _, err = f.Write([]byte{1}); err != nil {
@@ -539,6 +582,9 @@ func (s acctScope) transactIPC(action string, id acctIdentity) error {
 	var code uint32
 	if err != nil || event != windows.WAIT_OBJECT_0 || windows.GetExitCodeProcess(process, &code) != nil || code != 0 {
 		return acctIPC
+	}
+	if action == "create" {
+		return s.pending().moveRecord(s.file)
 	}
 	return nil
 }
@@ -637,22 +683,63 @@ func elevated(args []string) error {
 	return err
 }
 
-func provision(home string) error {
+// Only Setup for a worker without a Windows username can repair a legacy
+// transaction that wrote the final record before acknowledgement. Preserve
+// that encrypted record and require a conclusive local NERR_UserNotFound.
+// A bad binding, different SID or unavailable account service fails closed.
+func (s acctScope) recoverSetup(unconfigured bool) (bool, error) {
+	release, err := s.claimSetup()
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	existing, err := s.read()
+	if err == nil {
+		err = s.verify(existing)
+		if err == nil {
+			if unconfigured && existing.authenticate() != nil {
+				return false, acctInvalid
+			}
+			return true, nil
+		}
+		if !unconfigured || !errors.Is(err, os.ErrNotExist) {
+			return false, acctInvalid
+		}
+		if err = s.moveRecord(s.file + ".interrupted-" + acctRandom(12)); err != nil {
+			return false, err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+
+	pending := s.pending()
+	id, err := pending.read()
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	err = s.verify(id)
+	if errors.Is(err, os.ErrNotExist) {
+		// The administrator rolled back. Keep the sealed copy for recovery.
+		return false, pending.moveRecord(s.file + ".interrupted-" + acctRandom(12))
+	}
+	if err != nil || id.authenticate() != nil {
+		return false, acctInvalid
+	}
+	// The helper committed before the app stopped. Reuse that same user.
+	return true, pending.moveRecord(s.file)
+}
+
+func provision(home string, unconfigured bool) error {
 	s, done, err := acctOpen(home)
 	if err != nil {
 		return err
 	}
 	defer done()
-	existing, err := s.read()
-	if err == nil {
-		// Idempotent for a valid record. Never take over a replaced account
-		// or discard a lock that belongs to a different Windows user.
-		if s.verify(existing) != nil {
-			return acctInvalid
-		}
-		return nil
-	}
-	if !errors.Is(err, os.ErrNotExist) {
+	ready, err := s.recoverSetup(unconfigured)
+	if err != nil || ready {
 		return err
 	}
 	return s.transact("create", acctIdentity{})

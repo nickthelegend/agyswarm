@@ -52,6 +52,7 @@ export async function serve(engine: Engine, port = 0, quit?: () => void) {
         if (route === '/api/state' && req.method === 'GET')
           return json(200, {
             ...engine.state,
+            windowsAccountTags: undefined,
             cliInstall: engine.cliInstall,
             edition,
             desktop: quit ? true : undefined,

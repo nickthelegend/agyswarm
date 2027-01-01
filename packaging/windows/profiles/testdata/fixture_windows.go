@@ -5,12 +5,15 @@ package main
 
 import (
 	"fmt"
-	"golang.org/x/sys/windows"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 type credential struct {
@@ -33,6 +36,16 @@ func main() {
 	dll := windows.NewLazySystemDLL("advapi32.dll")
 	target, _ := windows.UTF16PtrFromString("AgySwarm-CI-Only-Profile-Persistence")
 	user, _ := windows.UTF16PtrFromString(u)
+	requireMarker := func() {
+		var c *credential
+		if r, _, _ := dll.NewProc("CredReadW").Call(uintptr(unsafe.Pointer(target)), 1, 0, uintptr(unsafe.Pointer(&c))); r == 0 || c == nil {
+			os.Exit(1)
+		}
+		defer dll.NewProc("CredFree").Call(uintptr(unsafe.Pointer(c)))
+		if windows.UTF16PtrToString(c.User) != u || c.Blob == nil || c.Size != uint32(len("synthetic")) || string(unsafe.Slice(c.Blob, c.Size)) != "synthetic" {
+			panic("wrong synthetic credential")
+		}
+	}
 	switch args {
 	case "--help":
 		fmt.Println("  login   test\n  usage  test\n--input-format --output-format stream-json")
@@ -44,13 +57,7 @@ func main() {
 		}
 		fmt.Println("https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=http%3A%2F%2Flocalhost%3A4587&state=synthetic")
 	case "login --status":
-		var c *credential
-		if r, _, _ := dll.NewProc("CredReadW").Call(uintptr(unsafe.Pointer(target)), 1, 0, uintptr(unsafe.Pointer(&c))); r == 0 {
-			os.Exit(1)
-		}
-		if windows.UTF16PtrToString(c.User) != u {
-			panic("wrong test user")
-		}
+		requireMarker()
 		fmt.Println(u)
 	case "logout":
 		if r, _, err := dll.NewProc("CredDeleteW").Call(uintptr(unsafe.Pointer(target)), 1, 0); r == 0 {
@@ -61,12 +68,13 @@ func main() {
 	case "usage":
 		fmt.Println(u)
 	default:
-		if !strings.Contains(args, "--no-server") {
+		requireMarker()
+		if !slices.Contains(os.Args[1:], "--no-server") {
 			panic("missing worker mode")
 		}
-		body, _ := io.ReadAll(os.Stdin)
-		if !strings.Contains(string(body), "Test worker edit") {
-			panic("missing stdin")
+		body, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			panic(err)
 		}
 		root, _ := os.Getwd()
 		if !strings.HasPrefix(strings.ToLower(root), strings.ToLower(filepath.Join(os.Getenv("USERPROFILE"), ".agyswarm-turn-"))) {
@@ -74,6 +82,20 @@ func main() {
 		}
 		if data, err := os.ReadFile("original.txt"); err != nil || string(data) != "original" {
 			panic("missing checkout")
+		}
+		if strings.Contains(string(body), "Windows profile check.") {
+			flags := os.Args[1:]
+			mode := slices.Index(flags, "--mode")
+			if mode < 0 || mode+1 >= len(flags) || flags[mode+1] != "plan" || slices.Contains(flags, "--dangerously-skip-permissions") || slices.Contains(flags, "--conversation") {
+				panic("expected a fresh Plan turn")
+			}
+			fmt.Println(`{"event":"init"}`)
+			time.Sleep(3 * time.Second)
+			fmt.Println(`{"event":"result","result":{"status":"SUCCESS","response":"READY"}}`)
+			return
+		}
+		if !strings.Contains(string(body), "Test worker edit") {
+			panic("missing stdin")
 		}
 		if err := os.WriteFile("output.txt", []byte(u), 0600); err != nil {
 			panic(err)

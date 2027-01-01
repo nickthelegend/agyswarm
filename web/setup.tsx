@@ -5,7 +5,7 @@ import type { Project, State } from '../src/model.js'
 import { AccountForm, Connect, ProjectForm } from './forms.js'
 import { SystemCheck } from './health.js'
 import { editionLabel, isReady } from './lib.js'
-import { Mark } from './ui.js'
+import { Mark, Select } from './ui.js'
 
 /* Loom's warp, gathered: many threads fall into one. */
 const threads = Array.from({ length: 45 }, (_, i) => {
@@ -66,6 +66,23 @@ function Step(props: {
 const modelCount = (count: number) =>
   count ? count + (count === 1 ? ' model' : ' models') : 'No models reported'
 
+/* Only a worker ID is kept, so a reload resumes the same sign-in. Storage can be blocked in private browsing. */
+const workerKey = (projectId: string) => 'agyswarm:setup-worker:' + projectId
+const recallWorker = (projectId: string) => {
+  try {
+    return sessionStorage.getItem(workerKey(projectId)) ?? undefined
+  } catch {
+    return undefined
+  }
+}
+const rememberWorker = (projectId: string, id: string) => {
+  try {
+    sessionStorage.setItem(workerKey(projectId), id)
+  } catch {
+    // Setup still works, it just can't resume after a reload.
+  }
+}
+
 /** Signing in never leaves this page. Only a button here opens the workspace. */
 export function Setup(props: {
   state: State
@@ -74,17 +91,24 @@ export function Setup(props: {
   onEnter: (view: 'board' | 'thread') => void
 }) {
   const { state, project, onProject, onEnter } = props
-  const [adding, setAdding] = useState<'native' | 'private'>()
+  const [adding, setAdding] = useState<'native' | 'private' | 'extra'>()
   const [selected, setSelected] = useState<string>()
+  const wanted = selected ?? (state.edition && project ? recallWorker(project.id) : undefined)
+  const choose = (id: string) => {
+    setSelected(id)
+    if (state.edition && project) rememberWorker(project.id, id)
+  }
   const local = state.profiles.find((profile) => profile.runner === 'native')
   const account = adding
     ? undefined
-    : (state.profiles.find((p) => p.id === selected) ??
+    : (state.profiles.find((p) => p.id === wanted) ??
       state.profiles.find(isReady) ??
       local ??
       state.profiles[0])
   const connected = !!account && isReady(account)
   const connectedId = useId()
+  const workerId = useId()
+  const canSwitch = !!state.edition && state.profiles.length > 1
   return (
     <main className="setup">
       <Threads />
@@ -114,22 +138,37 @@ export function Setup(props: {
             open={!!project}
           >
             {connected ? (
-              <div className="actions">
-                <button
-                  type="button"
-                  className="button primary big"
-                  autoFocus
-                  aria-describedby={connectedId}
-                  onClick={() => onEnter('thread')}
-                >
-                  <MessageSquare size={17} aria-hidden="true" />
-                  Start chatting
-                </button>
-                <button type="button" className="button big" onClick={() => onEnter('board')}>
-                  <SquareKanban size={17} aria-hidden="true" />
-                  Open board
-                </button>
-              </div>
+              <>
+                <div className="actions">
+                  <button
+                    type="button"
+                    className="button primary big"
+                    autoFocus
+                    aria-describedby={connectedId}
+                    onClick={() => onEnter('thread')}
+                  >
+                    <MessageSquare size={17} aria-hidden="true" />
+                    Start chatting
+                  </button>
+                  <button type="button" className="button big" onClick={() => onEnter('board')}>
+                    <SquareKanban size={17} aria-hidden="true" />
+                    Open board
+                  </button>
+                </div>
+                {state.edition && (
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => {
+                      // Pin this worker, so Back returns to it.
+                      setSelected(account.id)
+                      setAdding('extra')
+                    }}
+                  >
+                    Add another account
+                  </button>
+                )}
+              </>
             ) : account ? (
               <>
                 <Connect
@@ -144,7 +183,7 @@ export function Setup(props: {
                   </button>
                 )}
                 <div className="setup-skip">
-                  <span>Not ready to sign in?</span>
+                  {!canSwitch && <span>Not ready to sign in?</span>}
                   <button type="button" className="text-button" onClick={() => onEnter('board')}>
                     Go to the board <ArrowRight size={15} aria-hidden="true" />
                   </button>
@@ -159,16 +198,28 @@ export function Setup(props: {
                   local={adding === 'native'}
                   withoutDocker={adding === 'private'}
                   onDone={(profile) => {
-                    setSelected(profile.id)
+                    choose(profile.id)
                     setAdding(undefined)
                   }}
                 />
                 {adding && (
                   <button type="button" className="text-button" onClick={() => setAdding(undefined)}>
-                    Back to sign-in
+                    {adding === 'extra' ? 'Back' : 'Back to sign-in'}
                   </button>
                 )}
               </>
+            )}
+            {canSwitch && account && (
+              <div className="field">
+                <label htmlFor={workerId}>Switch worker</label>
+                <Select id={workerId} value={account.id} onChange={(event) => choose(event.target.value)}>
+                  {state.profiles.map((profile) => (
+                    <option key={profile.id} value={profile.id}>
+                      {profile.name}
+                    </option>
+                  ))}
+                </Select>
+              </div>
             )}
           </Step>
         </ol>

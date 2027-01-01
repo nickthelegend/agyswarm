@@ -8,6 +8,7 @@ import { InstallProgress } from './install-progress.js'
 import type { CliInstall } from './install-progress.js'
 import { editionLabel, isSeparate } from './lib.js'
 import { CopyLine, Dialog, Problem, Spinner } from './ui.js'
+import { WindowsVerify } from './windows-verify.js'
 import './health.css'
 
 type Tool = {
@@ -249,6 +250,7 @@ function Health(props: { profiles: Profile[]; demo: boolean; desktop: boolean; e
           ))}
         </ul>
       )}
+      <WindowsVerify />
       <footer className="health-foot">
         <p role="status">
           {loading

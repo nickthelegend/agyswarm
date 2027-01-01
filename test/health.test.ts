@@ -252,3 +252,37 @@ test(
     assert.notEqual(check().status, 0)
   },
 )
+
+test('a desktop Git on PATH alone cannot certify Windows worker checkouts', async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'worker Git '))
+  const workerGit = join(folder, 'Git', 'cmd', 'git.exe')
+  for (const name of ['ProgramFiles', 'ProgramFiles(x86)']) {
+    const previous = process.env[name]
+    process.env[name] = folder
+    t.after(() => {
+      if (previous === undefined) delete process.env[name]
+      else process.env[name] = previous
+    })
+  }
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  let workerVersion = '2.37.1'
+  const probe = async (bin: string, flags: string[]) => {
+    if (bin === 'git') return 'git version 2.49.0'
+    if (bin === workerGit) return 'git version ' + workerVersion
+    if (bin === 'agy')
+      return flags.includes('--help') ? ' login   test\n--input-format --output-format stream-json' : '1.6.6'
+    throw Error('Unexpected utility')
+  }
+  const check = async () =>
+    (await healthCheck(false, probe, () => 'agy', { windowsProfiles: true, includeDocker: false })).checks[0]
+  const missing = await check()
+  assert.equal(missing.ok, false)
+  assert.match(missing.hint!, /all users/)
+  mkdirSync(dirname(workerGit), { recursive: true })
+  writeFileSync(workerGit, 'fixture')
+  assert.equal((await check()).ok, false)
+  workerVersion = '2.45.1'
+  const good = await check()
+  assert.ok(good.ok)
+  assert.match(good.detail, /2\.45\.1/)
+})

@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { windowsRuntime } from '../src/agy.js'
 import type { AgyOptions, runAgy } from '../src/agy.js'
 import { Engine } from '../src/engine.js'
 import { usageOf, type PlanItem, type Profile, type Project, type Task, type Worker } from '../src/model.js'
@@ -1008,4 +1009,58 @@ test('model-specific effort conflicts fail before queueing, while pinned levels 
   await engine.idle()
   assert.equal(calls[0].model, worker.model)
   assert.equal(calls[0].effort, '')
+})
+
+test('explicit Windows pair check uses two fresh, isolated Plan requests and records actual overlap', async (t) => {
+  const calls: AgyOptions[] = []
+  const { action, engine, state, project, first, second } = await setup(t, async (options) => {
+    calls.push(options)
+    options.onStream?.('first')
+    await waitUntil(() => calls.length === 2)
+    await delay(20)
+    options.onEvent({ type: 'text', text: 'READY' })
+    options.onStream?.('result')
+  })
+  const { verificationResult } = await import('../src/verification.js')
+  t.mock.method(windowsRuntime, 'status', async () => undefined)
+  const request = {
+    ids: [first.agent, second.agent],
+    project,
+    confirmed: true,
+    access: 'full',
+    text: 'untrusted',
+    files: ['other'],
+  }
+  const verify = (overrides = {}) => action('windows-verify', { ...request, ...overrides })
+  await assert.rejects(verify(), /Windows profiles/)
+  for (const p of state.profiles) {
+    p.runner = 'windows'
+    p.windowsUser = 'Agy-' + p.id
+    p.remembered = true
+    p.windowsRestored = 'after-restart'
+  }
+  await assert.rejects(verify({ confirmed: 'true' }), /Confirm/)
+  await assert.rejects(verify({ ids: [first.agent, first.agent] }), /distinct/)
+  state.maxParallel = 1
+  await assert.rejects(verify(), /at least two/)
+  state.maxParallel = 2
+  await assert.rejects(verify(), /two different Google accounts/)
+  assert.equal(state.tasks.length, 0)
+  await verify({ accountsConfirmed: true })
+  assert.equal(state.windowsCheck?.accounts, 'manual')
+  await assert.rejects(verify(), /free worker slots/)
+  await engine.idle()
+  assert.equal(calls.length, 2)
+  assert.notEqual(calls[0].cwd, calls[1].cwd)
+  assert.notEqual(calls[0].home, calls[1].home)
+  for (const o of calls) {
+    assert.equal(o.runner, 'windows')
+    assert.equal(o.finalOnly, true)
+    assert.equal(o.mode, 'plan')
+    assert.ok(!o.fullAccess)
+    assert.equal(o.conversationId, undefined)
+    assert.doesNotMatch(o.prompt, /untrusted/)
+  }
+  assert.equal(verificationResult(state)?.status, 'parallel')
+  assert.ok(verificationResult(state)?.afterRestart)
 })

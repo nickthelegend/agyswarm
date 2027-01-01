@@ -6,42 +6,13 @@ import { once } from 'node:events'
 import { mkdir } from 'node:fs/promises'
 import type { Readable } from 'node:stream'
 import { stripVTControlCharacters } from 'node:util'
-import { windowsCommand } from './windows.js'
-import { agyBin, profileEnv, type Runner } from './agy.js'
+import { agyBin, command, profileEnv, type Runner } from './agy.js'
 import { browserTunnel } from './bundle-vm.js'
 import { cancelPrivate, privateCommand, jobId } from './private.js'
 import { dockerCommand } from './docker.js'
 
-const maxLength = 16384
-
-/** Revalidate at the receiving end before presenting a link to the user. */
-export function isGoogleSignInUrl(value: string): boolean {
-  if (
-    typeof value !== 'string' ||
-    value.length > maxLength ||
-    !/^https:\/\/(?:accounts\.google\.com|antigravity\.google(?:\.com)?)\//i.test(value) ||
-    /[\s\p{C}\\#<>"`]/u.test(value)
-  )
-    return false
-  const url = URL.parse(value)
-  if (!url || url.username || url.password || url.port) return false
-  for (const key of url.searchParams.keys()) {
-    // OAuth state and PKCE challenges are part of the outbound sign-in link.
-    // A returned authorization code or private verifier is never a sign-in link.
-    if (
-      /^(?:code|authcode|authorizationcode|codeverifier|devicecode|clientsecret|password|credential|authorization|.*token)$/i.test(
-        key.replace(/[-_]/g, ''),
-      )
-    )
-      return false
-  }
-  if (url.hostname === 'accounts.google.com') {
-    return /^\/(?:o\/oauth2\/(?:v2\/)?auth|signin(?:\/oauth[\w/-]*)?|ServiceLogin|AccountChooser)\/?$/.test(
-      url.pathname,
-    )
-  }
-  return /^\/(?:cli\/|api\/)?(?:auth|oauth2?|authorize|sign-?in|log-?in)(?:\/[\w-]+)*\/?$/i.test(url.pathname)
-}
+import { isGoogleSignInUrl, maxSignInLength as maxLength } from './signin-url.js'
+export { isGoogleSignInUrl } from './signin-url.js'
 
 async function requireLogin(bin: string, cwd: string, env: NodeJS.ProcessEnv) {
   const child = spawn(bin, ['--help'], {
@@ -163,7 +134,7 @@ export async function privateLogin(
   signal.throwIfAborted()
   const id = jobId()
   const { bin, args, ...options } = windowsWorker
-    ? windowsCommand(home, agyBin())
+    ? command(home, 'windows')
     : privateCommand(home, undefined, id)
   const child = spawn(bin, [...args, 'login'], {
     ...options,

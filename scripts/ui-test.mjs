@@ -11,6 +11,8 @@ import { sampleState } from '../dist/src/demo.js'
 import { emptyState } from '../dist/src/storage.js'
 import { testUsage } from './usage-test.mjs'
 import { version as cliVersion } from '../dist/src/cli-version.js'
+import { testWindowsRecovery } from './windows-recovery-test.mjs'
+import { testWindowsVerify } from './windows-verify-test.mjs'
 import { testModels } from './models-test.mjs'
 import { testContext } from './context-test.mjs'
 import { testSettings } from './settings-test.mjs'
@@ -381,6 +383,8 @@ async function visit(width, data, scenario) {
 }
 try {
   for (const width of [390, 1440]) {
+    await visit(width, { ...emptyState(), desktop: true, edition: 'standalone' }, testWindowsRecovery)
+    await visit(width, { ...emptyState(), desktop: true, edition: 'standalone' }, testWindowsVerify)
     await visit(width, sampleState(), testModels)
     await visit(width, sampleState(), testContext)
     await visit(width, sampleState(), testSettings)
